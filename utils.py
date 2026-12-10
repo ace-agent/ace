@@ -37,9 +37,17 @@ def initialize_clients(api_provider):
         api_key = os.getenv('COMMONSTACK_API_KEY', '')
         if not api_key:
             raise ValueError("Commonstack api key not found in environment variables")
+    elif api_provider == "deepseek":
+        # Use DeepSeek's OpenAI-compatible endpoint (via the `openai` package).
+        # DEEPSEEK_BASE_URL lets you point at a proxy/mirror without code changes.
+        base_url = os.getenv('DEEPSEEK_BASE_URL', 'https://api.deepseek.com/v1')
+        api_key = os.getenv('DEEPSEEK_API_KEY', '')
+        if not api_key:
+            raise ValueError("DeepSeek api key not found in environment variables")
     else:
         raise ValueError(
-            f"Invalid api_provider name: {api_provider}. Must be 'sambanova', 'together', 'openai', or 'commonstack'"
+            f"Invalid api_provider name: {api_provider}. Must be 'sambanova', 'together', 'openai', "
+            "'commonstack', or 'deepseek'"
         )
         
     generator_client = openai.OpenAI(api_key=api_key, base_url=base_url)
