@@ -1,0 +1,24 @@
+{
+  "task_id": "cad-fillet-hole-001",
+  "instruction": "Create a rectangular block 60 mm (X) by 40 mm (Y) by 10 mm (Z) centred at the origin, apply a 3 mm radius fillet to the four vertical edges, then drill a single 6 mm diameter hole through the block along the Z axis at the centre of the top face.",
+  "units": "mm",
+  "coordinate_system": {
+    "origin": "part_centre",
+    "axes": {"x": "length", "y": "width", "z": "height"}
+  },
+  "constraints": {
+    "expected_solid_count": 1,
+    "bbox_size": {"x": 60.0, "y": 40.0, "z": 10.0},
+    "volume": {"target": 23640.0}
+  },
+  "tolerances": {"length": 0.01, "volume_rel": 0.001},
+  "output_format": "step",
+  "metadata": {
+    "difficulty": "medium",
+    "tags": ["fillet", "hole", "feature_interaction"],
+    "source": "handwritten",
+    "license": "CC0-1.0",
+    "ground_truth_method": "cadquery 2.8.0 / OCP 7.9.3.1.1 kernel computation (r=3 fillet + d=6 through hole on 60x40x10 box)",
+    "notes": "Fillet and hole both produce cylindrical faces with radius 3.0 mm; identifying them requires axis location/extent, not radius."
+  }
+}

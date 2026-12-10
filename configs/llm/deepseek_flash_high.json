@@ -1,0 +1,22 @@
+{
+  "profile": "deepseek-flash-thinking-high",
+  "api_provider": "deepseek",
+  "generator_model": "deepseek-flash",
+  "reflector_model": "deepseek-flash",
+  "curator_model": "deepseek-flash",
+  "temperature": 0.0,
+  "max_tokens": 8192,
+  "extra_body": {
+    "thinking": {
+      "type": "enabled"
+    },
+    "reasoning_effort": "high"
+  },
+  "notes": [
+    "All three roles share one profile so that control groups (B0-B4) differ only in context handling, not in model family or thinking budget.",
+    "deepseek-flash enables thinking by default; thinking=enabled + reasoning_effort=high are written out explicitly so runs are auditable.",
+    "temperature=0.0 matches the value hard-coded in llm.timed_llm_call.",
+    "llm.timed_llm_call must forward extra_body for this profile to take effect (Phase 3 change).",
+    "Legacy aliases deepseek-chat / deepseek-reasoner are retired; do not use them."
+  ]
+}

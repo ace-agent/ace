@@ -1,0 +1,23 @@
+{
+  "task_id": "cad-hole-001",
+  "instruction": "Create a rectangular block 60 mm (X) by 40 mm (Y) by 10 mm (Z) centred at the origin, then drill a single 6 mm diameter hole through the block along the Z axis at the centre of the top face.",
+  "units": "mm",
+  "coordinate_system": {
+    "origin": "part_centre",
+    "axes": {"x": "length", "y": "width", "z": "height"}
+  },
+  "constraints": {
+    "expected_solid_count": 1,
+    "bbox_size": {"x": 60.0, "y": 40.0, "z": 10.0},
+    "volume": {"target": 23717.256661}
+  },
+  "tolerances": {"length": 0.01, "volume_rel": 0.001},
+  "output_format": "step",
+  "metadata": {
+    "difficulty": "medium",
+    "tags": ["hole", "through_hole"],
+    "source": "handwritten",
+    "license": "CC0-1.0",
+    "ground_truth_method": "cadquery 2.8.0 / OCP 7.9.3.1.1 kernel computation (d=6 through hole on 60x40x10 box)"
+  }
+}

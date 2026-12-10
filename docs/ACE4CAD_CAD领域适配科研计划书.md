@@ -218,15 +218,16 @@ git switch -c feature/cad-mvp
 ```text
 cadkit/                    # 新增：纯几何核心，不 import 任何 LLM / ACE 代码
   __init__.py
-  task_schema.py           # CAD task、约束、单位、坐标系定义
-  executor.py              # CAD 程序执行入口（子进程）
-  sandbox.py               # 进程/目录/资源隔离
-  step_io.py               # STEP 导入导出 + round-trip 校验
-  geometry_inspector.py    # 几何与拓扑统计
-  validator.py             # 形状有效性和约束检查
-  comparison.py            # 与 GT 比较，后续实现
-  evidence.py              # 标准化验证报告（schema + 序列化）
-  playbook_schema.py       # CAD 经验条目结构
+  task_schema.py           # CAD task、约束、单位、坐标系定义 + ACE 样本映射 ✅
+  executor.py              # CAD 程序执行编排 + 父进程评分 ✅
+  sandbox.py               # AST 白名单 + 子进程/目录/环境隔离 ✅
+  runner.py                # 子进程内的受信入口（exec → STEP → 检查）✅
+  step_io.py               # STEP 导入导出 + round-trip 校验 ✅
+  geometry_inspector.py    # 几何与拓扑统计 ✅
+  validator.py             # 形状有效性和约束检查 ✅
+  comparison.py            # 与 GT 比较，后续实现（Phase 6/7）
+  evidence.py              # 标准化验证报告（schema + 序列化）✅
+  playbook_schema.py       # CAD 经验条目结构（Phase 5）
 
 eval/cad/                  # 新增：ACE 适配层，依赖 cadkit
   data_processor.py        # DataProcessor 三方法 + CAD 执行/验证/证据缓存
@@ -425,7 +426,7 @@ CAD task
 ✅ 已满足：重复检查结果逐字节一致；数值全部来自 BRepGProp/Bnd_Box/BRepCheck/TopExp；box/fillet/hole 三种形状 STEP round-trip 体积相对误差 < 1e-6。
 ⚠️ 未做「槽/凸台」示例（Phase 2 的任务集里补，因为它们属于任务而非内核能力验证）。
 
-### Phase 2：CAD Task Schema 与 Executor（约 1–2 天）⏳ 下一步
+### Phase 2：CAD Task Schema 与 Executor（约 1–2 天）✅ 已完成（2026-12-10）
 
 **目标**：定义统一 CAD 任务协议和受控执行流程。
 
@@ -439,11 +440,16 @@ CAD task
 
 安全要求：不要在主 Agent 进程内直接 `exec()` 不可信代码；至少采用子进程、独立工作目录、超时、文件路径白名单和资源限制。Python 子进程不自动等于强安全沙箱；执行不可信代码时应考虑容器/操作系统级隔离，默认禁用网络和任意文件访问。
 
-### Phase 3：接入 Generator（约 1–2 天）
+✅ 已交付（2026-12-10）：`cadkit/task_schema.py`（9 字段 + 严格校验 + ACE 样本映射）、`cadkit/sandbox.py`（AST 白名单 + 子进程隔离）、`cadkit/runner.py`（子进程受信入口）、`cadkit/executor.py`（编排 + 父进程评分），四件产物按约定命名；`examples/cad/` 4 个任务 + 4 个参考程序 + 演示脚本；`pytest tests/cad` → 91 passed，`demo_executor.py` 4/4 通过。
+⚠️ 安全边界须如实声明：当前是「子进程 + AST 白名单 + 超时 + 环境隔离」，**不是**容器级沙箱；网络仅靠 AST 禁 `socket/urllib`，未做 OS 级封锁。论文与 README 里不要写成「安全沙箱」。
+
+### Phase 3：接入 Generator（约 1–2 天）⏳ 下一步
 
 **目标**：让 Generator 生成 CAD 计划和分段 CadQuery 代码。
 
 输出建议包括：`plan`、`segments`、`code`、`expected_checks`、`assumptions`。每段说明操作目的、依赖对象、参数和预期几何变化。单位、坐标系、基准和容差必须明确。首版只开放受限 CadQuery API 子集，逐步扩展。
+
+详细文件级方案见 `docs/PHASE3_PLAN.md`（含 `llm.py` 透传 `extra_body`、ACE 三角色注入、CAD prompt、带缓存的 DataProcessor、`eval/cad/run.py`、20 条种子任务）。
 
 ### Phase 4：接入 Validator 与 Reflector（约 2–3 天）
 
@@ -679,7 +685,8 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
   - 旧名 `deepseek-chat` / `deepseek-reasoner` 是 V3.x 时代的别名，**已下线**，不能再用于论文实验。
   - 这两个模型**默认开启思考模式**，可用 `extra_body={"thinking": {"type": "enabled/disabled"}}` 或 `reasoning_effort: low/high/max` 控制；`llm.timed_llm_call` 目前不透传 `extra_body`，Phase 3 需补一个可选参数并写入 `run_config.json`，否则实验无法声明思考设置。
 - **当前唯一阻塞项**：~~尚未提供 `DEEPSEEK_API_KEY`~~ 已解决（2026-12-10 填入并实测）。现在 Phase 3+ 的 LLM 环节可以执行；Phase 0 的「官方示例跑通」待跑（`eval/finance/run.py` 的 `--api_provider` 选项里还没有 `deepseek`，属于一行改动）。
-- **进度**：Phase 0、Phase 1 已完成，下一步 Phase 2（Task Schema + Executor），详见 `docs/PROGRESS.md`。
+- **进度**：Phase 0、Phase 1、Phase 2 已完成；下一步 Phase 3（接入 Generator，方案见 `docs/PHASE3_PLAN.md`）。详见 `docs/PROGRESS.md`。
+- **实验用模型配置固定**：`configs/llm/deepseek_flash_high.json` → 三角色统一 `deepseek-flash`、`thinking=enabled`、`reasoning_effort=high`、`temperature=0.0`、`max_tokens=8192`。四个关键值必须同时出现在 `run_config.json` 里，否则实验不可复现。
 
 ### 14.2 必须记住的集成约束
 
@@ -702,4 +709,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | `docs/ACE_CODEBASE_MAP.md` | 真实调用链、数据契约、CAD 接入点与最小核心改动 |
 | `docs/BASELINE.md` | Git / Python / 依赖版本、CadQuery-OCP 实测结果与踩坑 |
 | `docs/PHASE1_PLAN.md` | Phase 1 的文件级实施细节（接口、报告 schema、测试用例、命令） |
+| `docs/PHASE3_PLAN.md` | Phase 3（接入 Generator）的文件级实施方案 |
 | `docs/PROGRESS.md` | 每阶段进度、关键发现、待确认事项 |
+| `configs/llm/deepseek_flash_high.json` | 三角色 LLM 配置（模型/温度/思考模式/max_tokens） |
+| `examples/cad/` | 4 个示例任务 + 4 个参考程序 + 无 LLM 端到端演示 |

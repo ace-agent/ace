@@ -58,8 +58,16 @@ def validate(report: Dict[str, Any], spec: Optional[Dict[str, Any]] = None) -> D
 
     if spec.get("require_non_null", True):
         is_null = shape.get("is_null", True)
+        # Strings rather than booleans: "expected: False, actual: False" reads
+        # ambiguously in a report that also contains pass/fail.
         checks.append(
-            _check("shape_not_null", is_null is False, False, is_null, 0)
+            _check(
+                "shape_not_null",
+                is_null is False,
+                "not_null",
+                "null" if is_null else "not_null",
+                0,
+            )
         )
 
     if spec.get("require_valid_shape", True):

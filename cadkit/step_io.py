@@ -15,7 +15,7 @@ import cadquery as cq
 
 from .geometry_inspector import inspect
 
-__all__ = ["export_step", "import_step", "roundtrip_check"]
+__all__ = ["export_step", "import_step", "roundtrip_check", "compare_reports"]
 
 
 def export_step(
@@ -96,7 +96,7 @@ def roundtrip_check(
         }
 
     after = inspect(import_step(path))
-    differences = _compare(before, after)
+    differences = compare_reports(before, after)
     passed = (
         differences["solid_count_equal"]
         and differences["volume_rel_error"] <= volume_rel_tol
@@ -114,7 +114,8 @@ def roundtrip_check(
     }
 
 
-def _compare(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+def compare_reports(before: Dict[str, Any], after: Dict[str, Any]) -> Dict[str, Any]:
+    """Compare two inspection reports (e.g. before export / after import)."""
     volume_before = before["shape"]["volume"]
     volume_after = after["shape"]["volume"]
     if volume_before:

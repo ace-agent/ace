@@ -9,6 +9,10 @@ Public modules:
     step_io            : STEP export/import and round-trip consistency checks
     validator          : compare a geometry report against task constraints
     evidence           : report schema, normalisation and (de)serialisation
+    task_schema        : task definition + mapping onto ACE's sample contract
+    sandbox            : program policy (AST whitelist) and subprocess isolation
+    runner             : trusted entry point executed inside the child process
+    executor           : orchestrate program -> STEP -> report -> grading
 """
 
 from .geometry_inspector import (
@@ -18,7 +22,7 @@ from .geometry_inspector import (
     kernels,
     coerce_shape,
 )
-from . import evidence, geometry_inspector, step_io, validator  # noqa: F401
+from . import evidence, geometry_inspector, sandbox, step_io, task_schema, validator  # noqa: F401
 
 __all__ = [
     "inspect_workplane",
@@ -28,8 +32,10 @@ __all__ = [
     "coerce_shape",
     "evidence",
     "geometry_inspector",
+    "sandbox",
     "step_io",
+    "task_schema",
     "validator",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"

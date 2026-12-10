@@ -88,14 +88,58 @@ python -m pytest tests/cad -q   →   33 passed in 1.48s
 
 ---
 
-## Phase 2 — CAD Task Schema 与 Executor ⏳ 下一步
+## Phase 2 — CAD Task Schema 与 Executor ✅ 完成（2026-12-10）
 
-要做：`cadkit/task_schema.py`（任务/约束/单位/坐标系）、`cadkit/executor.py`（子进程 + 独立工作目录 + 超时 + 路径白名单）、`cadkit/sandbox.py`、四个产物（`program.py` / `model.step` / `execution.json` / `geometry_report.json`）。
+### 交付物
+
+| 文件 | 作用 |
+|---|---|
+| `cadkit/task_schema.py` | `CadTask`（task_id/instruction/units/coordinate_system/constraints/tolerances/reference_model/output_format/metadata）、严格校验、`to_sample()` 映射到 ACE 的 `{context,question,target}`、`parse_target()` |
+| `cadkit/sandbox.py` | AST 白名单（仅 `cadquery`/`math`；禁 `open/eval/exec/__import__`、禁 dunder 属性）、隔绝子进程环境、超时与输出截断 |
+| `cadkit/runner.py` | 子进程内的受信入口：`exec` 程序 → 取 `result` → 导出 STEP → 检查几何 → round-trip → 写 `runner_result.json` |
+| `cadkit/executor.py` | 编排：静态检查 → 写 `program.py`/`task.json` → 起子进程 → 父进程**评分**（信任边界）→ 写 `execution.json` + `geometry_report.json` |
+| `examples/cad/tasks/*.json` | 4 个示例任务（box / fillet / hole / fillet+hole） |
+| `examples/cad/programs/*.py` | 4 个参考程序（与任务一一对应） |
+| `examples/cad/demo_executor.py` | 无 LLM 的端到端演示，全部通过才返回 0 |
+| `configs/llm/deepseek_flash_high.json` | 三角色统一 `deepseek-flash` + `thinking=enabled` + `reasoning_effort=high` + `temperature=0` + `max_tokens=8192` |
+| `tests/cad/test_task_schema.py`、`test_sandbox.py`、`test_executor.py`、`test_examples.py` | 新增 58 个测试 |
+
+### 测试结果
+
+```
+python -m pytest tests/cad -q          →  91 passed in 27.10s
+python examples/cad/demo_executor.py   →  examples run: 4 | failed: 0
+```
+
+覆盖：任务校验（缺字段/未知字段/单位/容差/输出格式）、ACE 样本契约、JSONL/数组/单对象加载、policy 拒绝（import/call/dunder/超长/语法错）、子进程隔离环境、成功执行、round-trip、`output_format=none`、`dimension_mismatch`/`unexpected_solid_count`/`kernel_operation_failed`/`runtime_error`/`timeout`/`no_result`/`invalid_result`/`step_export_failure` 分类、语法错与违规代码**不启动子进程**、两次运行结果一致、示例任务与配置文件不被改坏。
+
+### 本阶段新增的关键发现
+
+| # | 发现 | 影响 |
+|---|---|---|
+| 1 | 子进程里 **必须设置 `USERPROFILE`**，否则 CadQuery/OCCT 展开 `~` 时报 `RuntimeError: Could not determine home directory` | `sandbox.build_child_env` 已固定 HOME/TEMP/USERPROFILE 到 run 目录 |
+| 2 | 单次 CAD 子进程开销约 **1.8 s**（主要是 `import cadquery`） | CAD 评测的 `test_workers` 必须下调（建议 4），否则并发抢 CPU；也为「每次尝试成本」提供基线 |
+| 3 | **圆柱面半径不足以识别孔**：`fillet r=3` 与 `hole d=6` 的圆柱面半径都是 3.0 mm（fillet+hole 件有 5 个 r=3 圆柱面） | 孔位/孔径约束必须结合轴向、面范围与邻接关系；已记入 `docs/PHASE3_PLAN.md` §7 |
+| 4 | Windows 下 `subprocess.run(timeout=...)` 能可靠杀掉死循环子进程（实测 2.0 s） | 超时分类可用，无需额外 job object |
+| 5 | `cq.Workplane.val()` 在 `hole()` 后仍可能是 Compound，导出 STEP 时传 Workplane 比传裸 `TopoDS` 更稳 | `runner._exportable` 优先传原始 Workplane |
+
+### 变更文件
+
+- 新增 `cadkit/{task_schema,sandbox,runner,executor}.py`
+- 修改 `cadkit/{__init__.py,step_io.py,validator.py}`（版本 0.2.0、`compare_reports` 公开、`shape_not_null` 检查改为可读字符串）
+- 新增 `configs/llm/deepseek_flash_high.json`、`examples/cad/**`
+- 新增 `tests/cad/{test_task_schema,test_sandbox,test_executor,test_examples}.py`
+
+---
+
+## Phase 3 — 接入 Generator ⏳ 下一步
+
+详细方案见 `docs/PHASE3_PLAN.md`：`llm.py` 透传 `extra_body`、ACE 注入三角色实例、CAD Generator prompt、`eval/cad/data_processor.py`（带执行缓存）、`eval/cad/run.py`、20 条种子任务数据集。
 
 ---
 
 ## 待确认事项
 
-1. ~~**DeepSeek API key**~~：2026-12-10 已填入 `.env`，实测 `models.list()` 返回 `deepseek-flash`、`deepseek-v4-pro`；旧名 `deepseek-chat`/`deepseek-reasoner` 已不可用。
-2. **实验用模型与思考模式**：默认 `deepseek-flash`（默认开启思考）。是否固定 `thinking=enabled, effort=high`（复现性强、成本高）还是分角色设置，需要定；`llm.py` 需增加 `extra_body` 透传才能控制。
+1. ~~**DeepSeek API key**~~：已配置并实测可用（`deepseek-flash`、`deepseek-v4-pro`）。
+2. ~~**实验用模型与思考模式**~~：已定 `deepseek-flash` + `thinking=enabled` + `reasoning_effort=high` + `temperature=0`，落在 `configs/llm/deepseek_flash_high.json`；Phase 3 需要给 `llm.timed_llm_call` 加 `extra_body` 透传才会真正生效。
 3. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。

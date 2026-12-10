@@ -121,8 +121,10 @@ cd D:\ace4cad
 - **CadQuery + OCP 在 `cad_agent` 环境可用且版本自洽**（2.8.0 / 7.9.3.1.1，Python 3.11），科研计划书 §2.1 的技术选型可以落地。
 - **ACE 核心可在同一环境运行**，无需为 CAD 另建环境；CAD 依赖不需要写进 `pyproject.toml`（避免污染官方依赖），按「按需安装、记录版本」处理。
 - Phase 1（独立几何验证原型）已完成：`cadkit/` + `tests/cad/`，33 个测试全绿，不依赖任何 LLM key。
+- Phase 2（Task Schema + Executor）已完成：子进程执行 + AST 白名单 + 超时 + 父进程评分；`pytest tests/cad` → 91 passed（27 s），`examples/cad/demo_executor.py` 4/4 通过。
+- **子进程执行实测**：单次 CAD 执行约 **1.8 s**（主要是 `import cadquery`）；子进程环境必须含 `USERPROFILE`（否则 OCCT 展开 `~` 报 `Could not determine home directory`）；`subprocess.run(timeout=…)` 能在 2.0 s 内杀掉死循环。
 - LLM 服务已打通：`openai` 包 + DeepSeek 兼容端点，`utils.initialize_clients` 支持 `deepseek`，`.env` 中的 key 可自动加载；可用模型为 `deepseek-flash`（V4.1-Flash）与 `deepseek-v4-pro`，旧的 `deepseek-chat`/`deepseek-reasoner` 已下线。
-- Phase 2（Task Schema + Executor）可立即开始，仍不需要 key。
+- 实验模型配置固定在 `configs/llm/deepseek_flash_high.json`（`deepseek-flash` + `thinking=enabled` + `reasoning_effort=high` + `temperature=0`）；`llm.py` 需在 Phase 3 补 `extra_body` 透传。
 
 ## 7. 待办（低成本）
 
