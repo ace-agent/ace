@@ -674,8 +674,11 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 - 工作区 `D:\ace4cad`，`origin` = 自己的 fork，基线 commit `82709de`，开发分支 `feature/cad-mvp`。
 - 统一使用 conda 环境 **`cad_agent`**（`C:\ProgramData\anaconda3\envs\cad_agent\python.exe`，Python 3.11.18）：`cadquery 2.8.0`、`cadquery-ocp 7.9.3.1.1`、`openai`、`tiktoken`、`python-dotenv`、`pytest` 均已安装，`import ace` 可用。
 - 不需要为 CAD 另建环境，也不需要把 CAD 依赖写进 `pyproject.toml`。
-- **LLM 服务已选定**：用 `openai` 包访问 DeepSeek 的 OpenAI 兼容端点（`api_provider="deepseek"`，`DEEPSEEK_API_KEY`，可选 `DEEPSEEK_BASE_URL`）。`utils.initialize_clients` 已增加该分支，`.env.example` 已补模板。模型建议先用 `deepseek-chat`（`deepseek-reasoner` 对 `temperature` 等参数的支持不同，且推理链会挤占 JSON 输出）。
-- **当前唯一阻塞项**：尚未提供 `DEEPSEEK_API_KEY`，因此 Phase 0 的「官方示例跑通」与 Phase 3+ 的 LLM 环节还不能执行。Phase 1 已在不依赖 key 的情况下完成。
+- **LLM 服务已选定并实测打通**：用 `openai` 包访问 DeepSeek 的 OpenAI 兼容端点（`api_provider="deepseek"`，`DEEPSEEK_API_KEY`，可选 `DEEPSEEK_BASE_URL`）。`utils.initialize_clients` 已增加该分支，`.env.example` 已补模板。
+  - 账号可用模型：**`deepseek-flash`（DeepSeek-V4.1-Flash）**、`deepseek-v4-pro`。
+  - 旧名 `deepseek-chat` / `deepseek-reasoner` 是 V3.x 时代的别名，**已下线**，不能再用于论文实验。
+  - 这两个模型**默认开启思考模式**，可用 `extra_body={"thinking": {"type": "enabled/disabled"}}` 或 `reasoning_effort: low/high/max` 控制；`llm.timed_llm_call` 目前不透传 `extra_body`，Phase 3 需补一个可选参数并写入 `run_config.json`，否则实验无法声明思考设置。
+- **当前唯一阻塞项**：~~尚未提供 `DEEPSEEK_API_KEY`~~ 已解决（2026-12-10 填入并实测）。现在 Phase 3+ 的 LLM 环节可以执行；Phase 0 的「官方示例跑通」待跑（`eval/finance/run.py` 的 `--api_provider` 选项里还没有 `deepseek`，属于一行改动）。
 - **进度**：Phase 0、Phase 1 已完成，下一步 Phase 2（Task Schema + Executor），详见 `docs/PROGRESS.md`。
 
 ### 14.2 必须记住的集成约束

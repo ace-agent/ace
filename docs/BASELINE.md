@@ -75,11 +75,29 @@
 
 | 阻塞项 | 影响 | 严重度 |
 |---|---|---|
-| 无 `.env` / 尚无 `DEEPSEEK_API_KEY` | Phase 0 的「跑通官方示例」与所有依赖 LLM 的 Phase（3/4/5/6）无法执行 | **高**，但**不阻塞 Phase 1/2** |
-| ~~provider 与模型未定~~ | 已定：`openai` 包 + DeepSeek 兼容端点（`api_provider="deepseek"`，模型建议 `deepseek-chat`） | 已解决 |
+| ~~无 `.env` / 无 key~~ | 2026-12-10：用户已在 `.env` 填入 `DEEPSEEK_API_KEY`，实测可列出模型并完成对话 | 已解决 |
+| ~~provider 与模型未定~~ | 已定：`openai` 包 + DeepSeek 兼容端点（`api_provider="deepseek"`），模型 `deepseek-flash`（DeepSeek-V4.1-Flash） | 已解决 |
 | 未配置 `upstream` | 无法同步官方更新 | 低 |
 | conda CLI 在 DSH 沙箱下报 `PermissionError`（named pipe） | `conda env list`/`conda create` 会失败 | 低：直接用 `C:\ProgramData\anaconda3\envs\cad_agent\python.exe` 调用即可，无需 conda CLI |
 | `.pytest_cache` 首次创建可能被沙箱拒绝（`WinError 5`） | pytest 只打印 warning，不影响测试结果 | 低：目录存在后即可正常写入；必要时 `-p no:cacheprovider` |
+
+## 4.1 DeepSeek 端点实测（2026-12-10）
+
+端点 `https://api.deepseek.com/v1`，通过 `openai` 包访问。
+
+| 检查项 | 实测结果 |
+|---|---|
+| `.env` 自动加载 | ✅ `import utils` 即自动加载（`load_dotenv()` 在导入时执行）；**注意** `python -c`/stdin 方式调用 `load_dotenv()` 会因帧内省失败，需显式传路径 |
+| `client.models.list()` | ✅ 仅返回两个模型：`deepseek-flash`、`deepseek-v4-pro` |
+| 旧模型名 `deepseek-chat` / `deepseek-reasoner` | ❌ **不在列表中**（官方已将其标记为废弃/下线；新闻稿说明 V4-Flash 等旧模型已退役） |
+| JSON mode（`response_format={"type":"json_object"}`） | ✅ 可用，返回可 `json.loads` 的对象 |
+| `temperature=0.0` | ✅ 接受 |
+| **思考模式** | `deepseek-flash` / `deepseek-v4-pro` **默认开启思考**；可用 `extra_body={"thinking": {"type": "enabled/disabled/adaptive"}}` 或 `reasoning_effort: low/high/max` 控制 |
+| 思考对计费/延迟的影响 | 关思考：6 completion tokens；默认思考：19–51 tokens。同样一条 CAD Generator 风格的 prompt（179 prompt tokens）：`deepseek-flash` 3.32s / 413 completion tokens（含思考），`deepseek-v4-pro` 9.03s / 771 tokens |
+| `max_tokens` 上限 | 设 200000 未报错（无需担心 4096 上限） |
+| 返回体 | 除 `content` 外还带 `reasoning_content`（思考链），`usage.completion_tokens` 含思考 token |
+
+**对项目的直接影响**：`llm.timed_llm_call` 目前无法传 `extra_body`。要做「思考开/关、effort 档位」的实验控制，需要在 `llm.py` 增加一个可选参数，并由 ACE 配置透传、写入 `run_config.json` 以保证可复现。这是 Phase 3 的最小改动之一。
 
 ## 5. 复现命令（PowerShell）
 
@@ -91,9 +109,11 @@
 cd D:\ace4cad
 & C:\ProgramData\anaconda3\envs\cad_agent\python.exe -c "import ace; print(ace.__version__)"
 
-# 3. 官方示例（需要 .env 中有 key，当前阻塞）
-& C:\ProgramData\anaconda3\envs\cad_agent\python.exe -m eval.finance.run `
-    --task_name finer --mode eval_only --save_path results --api_provider openai
+# 3. LLM 连通性（.env 已配置时）
+& C:\ProgramData\anaconda3\envs\cad_agent\python.exe -c "from utils import initialize_clients; c,_,_=initialize_clients('deepseek'); print([m.id for m in c.models.list().data])"
+
+# 4. CAD 几何测试
+& C:\ProgramData\anaconda3\envs\cad_agent\python.exe -m pytest tests/cad -q
 ```
 
 ## 6. 结论
@@ -101,7 +121,7 @@ cd D:\ace4cad
 - **CadQuery + OCP 在 `cad_agent` 环境可用且版本自洽**（2.8.0 / 7.9.3.1.1，Python 3.11），科研计划书 §2.1 的技术选型可以落地。
 - **ACE 核心可在同一环境运行**，无需为 CAD 另建环境；CAD 依赖不需要写进 `pyproject.toml`（避免污染官方依赖），按「按需安装、记录版本」处理。
 - Phase 1（独立几何验证原型）已完成：`cadkit/` + `tests/cad/`，33 个测试全绿，不依赖任何 LLM key。
-- LLM 服务选定 `openai` 包 + DeepSeek 兼容端点，`utils.initialize_clients` 已支持 `deepseek`；**仍需提供 key**。
+- LLM 服务已打通：`openai` 包 + DeepSeek 兼容端点，`utils.initialize_clients` 支持 `deepseek`，`.env` 中的 key 可自动加载；可用模型为 `deepseek-flash`（V4.1-Flash）与 `deepseek-v4-pro`，旧的 `deepseek-chat`/`deepseek-reasoner` 已下线。
 - Phase 2（Task Schema + Executor）可立即开始，仍不需要 key。
 
 ## 7. 待办（低成本）

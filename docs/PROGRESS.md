@@ -96,5 +96,6 @@ python -m pytest tests/cad -q   →   33 passed in 1.48s
 
 ## 待确认事项
 
-1. **DeepSeek API key**：需写入 `.env`（`DEEPSEEK_API_KEY=sk-...`），模型名建议先用 `deepseek-chat`。
-2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
+1. ~~**DeepSeek API key**~~：2026-12-10 已填入 `.env`，实测 `models.list()` 返回 `deepseek-flash`、`deepseek-v4-pro`；旧名 `deepseek-chat`/`deepseek-reasoner` 已不可用。
+2. **实验用模型与思考模式**：默认 `deepseek-flash`（默认开启思考）。是否固定 `thinking=enabled, effort=high`（复现性强、成本高）还是分角色设置，需要定；`llm.py` 需增加 `extra_body` 透传才能控制。
+3. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
