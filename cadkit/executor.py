@@ -115,7 +115,9 @@ def execute_program(
 
     Never raises for bad generated code: failures are reported as a status.
     """
-    workdir = Path(workdir)
+    # Resolve first: the child process runs with cwd=workdir, so a relative path
+    # would be re-interpreted by the child against its own directory.
+    workdir = Path(workdir).resolve()
     workdir.mkdir(parents=True, exist_ok=True)
 
     program_path = workdir / PROGRAM_FILENAME

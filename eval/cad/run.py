@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""ACE4CAD task entry point: training / evaluation on CAD tasks.
+
+Mirrors ``eval/finance/run.py`` but:
+
+* adds the ``deepseek`` provider (OpenAI-compatible endpoint),
+* loads model / temperature / thinking settings from an LLM profile
+  (``configs/llm/deepseek_flash_high.json``),
+* injects a CAD-specific Generator prompt instead of editing the shared one,
+* defaults ``test_workers`` to 4 because every sample spawns a CAD subprocess.
+
+Examples (PowerShell, from the repository root)::
+
+    # smoke test: 2 test tasks, evaluation only
+    & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe -m eval.cad.run `
+        --task_name cad_seed --mode eval_only --save_path results --limit 2
+
+    # offline adaptation on the seed split
+    & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe -m eval.cad.run `
+        --task_name cad_seed --mode offline --save_path results `
+        --num_epochs 1 --curator_frequency 1 --eval_steps 100
+"""
+
+import argparse
+import json
+import os
+import sys
+from pathlib import Path
+
+# The official ACE logging prints emoji (e.g. "📊 Final Accuracy"). On a Chinese
+# Windows console the default codec is GBK and those prints raise
+# UnicodeEncodeError, aborting the run *after* the expensive CAD work is done.
+# Reconfigure this entry point's streams instead of touching shared code.
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+
+from .data_processor import DataProcessor, load_data
+from .prompts.cad_generator import CAD_GENERATOR_PROMPT
+
+from ace import ACE, ACEBatch
+from ace.core import Curator, Generator, Reflector
+from utils import initialize_clients
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_PROFILE = REPO_ROOT / "configs" / "llm" / "deepseek_flash_high.json"
+DEFAULT_DATA_CONFIG = REPO_ROOT / "eval" / "cad" / "data" / "cad_config.json"
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(description="ACE4CAD - CAD domain adaptation")
+
+    # Task configuration
+    parser.add_argument("--task_name", type=str, default="cad_seed")
+    parser.add_argument("--mode", type=str, default="eval_only",
+                        choices=["offline", "online", "eval_only"])
+    parser.add_argument("--data_config", type=str, default=str(DEFAULT_DATA_CONFIG))
+    parser.add_argument("--llm_profile", type=str, default=str(DEFAULT_PROFILE))
+
+    # Model configuration (overrides the profile when provided)
+    parser.add_argument("--api_provider", type=str, default=None,
+                        choices=["deepseek", "openai", "sambanova", "together", "commonstack"])
+    parser.add_argument("--generator_model", type=str, default=None)
+    parser.add_argument("--reflector_model", type=str, default=None)
+    parser.add_argument("--curator_model", type=str, default=None)
+    parser.add_argument("--max_tokens", type=int, default=None)
+
+    # Training configuration
+    parser.add_argument("--num_epochs", type=int, default=1)
+    parser.add_argument("--max_num_rounds", type=int, default=3)
+    parser.add_argument("--curator_frequency", type=int, default=1)
+    parser.add_argument("--eval_steps", type=int, default=100)
+    parser.add_argument("--online_eval_frequency", type=int, default=10)
+    parser.add_argument("--save_steps", type=int, default=50)
+    parser.add_argument("--batch_size", type=int, default=1,
+                        help="Generator mini-batch size; >1 uses ACEBatch")
+
+    # CAD execution configuration
+    parser.add_argument("--test_workers", type=int, default=4,
+                        help="Parallel LLM workers (CAD execution is serialised)")
+    parser.add_argument("--timeout_s", type=float, default=120.0,
+                        help="Wall-clock timeout per generated CAD program")
+    parser.add_argument("--no_roundtrip", action="store_true",
+                        help="Skip the STEP export/re-import consistency check")
+
+    # Evaluation helpers
+    parser.add_argument("--limit", type=int, default=None,
+                        help="Use only the first N samples per split (smoke tests)")
+    parser.add_argument("--initial_playbook_path", type=str, default=None)
+    parser.add_argument("--playbook_token_budget", type=int, default=80000)
+
+    # Prompt / output configuration
+    parser.add_argument("--json_mode", action=argparse.BooleanOptionalAction, default=True,
+                        help="Ask the API for JSON output (recommended for CAD)")
+    parser.add_argument("--no_ground_truth", action="store_true",
+                        help="Reflect without ground truth (for later experiments)")
+    parser.add_argument("--save_path", type=str, default="./results")
+    return parser.parse_args()
+
+
+def load_profile(path):
+    profile_path = Path(path)
+    if not profile_path.exists():
+        raise FileNotFoundError(f"LLM profile not found: {profile_path}")
+    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    print(f"Loaded LLM profile: {profile_path} ({profile.get('profile', 'unnamed')})")
+    print(f"  provider      : {profile['api_provider']}")
+    print(f"  models        : {profile['generator_model']} / {profile['reflector_model']} / {profile['curator_model']}")
+    print(f"  temperature   : {profile.get('temperature', 0.0)}")
+    print(f"  max_tokens    : {profile.get('max_tokens', 4096)}")
+    print(f"  extra_body    : {json.dumps(profile.get('extra_body'))}")
+    return profile
+
+
+def preprocess_data(task_name, data_config, mode, limit, run_root, timeout_s, verify_roundtrip):
+    """Load CAD tasks and wrap them in a DataProcessor."""
+    config_path = Path(data_config)
+    if not config_path.exists():
+        raise FileNotFoundError(f"Data config not found: {config_path}")
+    configs = json.loads(config_path.read_text(encoding="utf-8"))
+    if task_name not in configs:
+        raise KeyError(f"Task '{task_name}' not in {config_path}: {sorted(configs)}")
+    config = configs[task_name]
+
+    processor = DataProcessor(
+        task_name=task_name,
+        run_root=str(Path(run_root) / "cad_runs"),
+        timeout_s=timeout_s,
+        verify_roundtrip=verify_roundtrip,
+    )
+
+    def _resolve(path_str):
+        path = Path(path_str)
+        return path if path.is_absolute() else REPO_ROOT / path
+
+    def _load(key):
+        if key not in config:
+            return None
+        samples = processor.process_task_data(load_data(str(_resolve(config[key]))))
+        if limit is not None:
+            samples = samples[:limit]
+        return samples
+
+    if mode in ("online", "eval_only"):
+        test_samples = _load("test_data")
+        if test_samples is None:
+            raise ValueError(f"{mode} mode requires 'test_data' in the config")
+        return None, None, test_samples, processor
+
+    train_samples = _load("train_data")
+    val_samples = _load("val_data")
+    if train_samples is None or val_samples is None:
+        raise ValueError("offline mode requires 'train_data' and 'val_data'")
+    test_samples = _load("test_data") or []
+    return train_samples, val_samples, test_samples, processor
+
+
+def load_initial_playbook(path):
+    if path and os.path.exists(path):
+        with open(path, "r", encoding="utf-8") as f:
+            return f.read()
+    return None
+
+
+def main():
+    args = parse_args()
+
+    profile = load_profile(args.llm_profile)
+    api_provider = args.api_provider or profile["api_provider"]
+    generator_model = args.generator_model or profile["generator_model"]
+    reflector_model = args.reflector_model or profile["reflector_model"]
+    curator_model = args.curator_model or profile["curator_model"]
+    temperature = float(profile.get("temperature", 0.0))
+    extra_body = profile.get("extra_body")
+    max_tokens = args.max_tokens or int(profile.get("max_tokens", 4096))
+
+    print(f"\n{'=' * 60}")
+    print("ACE4CAD")
+    print(f"{'=' * 60}")
+    print(f"Task: {args.task_name} | Mode: {args.mode.upper()}")
+    print(f"Generator model: {generator_model} | max_tokens: {max_tokens}")
+    print(f"{'=' * 60}\n")
+
+    run_root = Path(args.save_path) / "cad_runs"
+    run_root.mkdir(parents=True, exist_ok=True)
+
+    train_samples, val_samples, test_samples, processor = preprocess_data(
+        task_name=args.task_name,
+        data_config=args.data_config,
+        mode=args.mode,
+        limit=args.limit,
+        run_root=args.save_path,
+        timeout_s=args.timeout_s,
+        verify_roundtrip=not args.no_roundtrip,
+    )
+
+    initial_playbook = load_initial_playbook(args.initial_playbook_path)
+    print("Initial playbook:", args.initial_playbook_path if initial_playbook else "(empty)")
+
+    # Custom agents: CAD prompt for the Generator, shared prompts elsewhere.
+    # Clients are constructed here because injected agents need them; ACE builds
+    # the same clients internally for its own defaults (no network calls).
+    gen_client, ref_client, cur_client = initialize_clients(api_provider)
+    cad_generator = Generator(
+        gen_client, api_provider, generator_model, max_tokens,
+        prompt_template=CAD_GENERATOR_PROMPT,
+        temperature=temperature,
+        extra_body=extra_body,
+    )
+    reflector = Reflector(
+        ref_client, api_provider, reflector_model, max_tokens,
+        temperature=temperature, extra_body=extra_body,
+    )
+    curator = Curator(
+        cur_client, api_provider, curator_model, max_tokens,
+        temperature=temperature, extra_body=extra_body,
+    )
+
+    AceCls = ACEBatch if args.batch_size > 1 else ACE
+    ace_system = AceCls(
+        api_provider=api_provider,
+        generator_model=generator_model,
+        reflector_model=reflector_model,
+        curator_model=curator_model,
+        max_tokens=max_tokens,
+        initial_playbook=initial_playbook,
+        temperature=temperature,
+        extra_body=extra_body,
+        generator=cad_generator,
+        reflector=reflector,
+        curator=curator,
+    )
+
+    config = {
+        "num_epochs": args.num_epochs,
+        "max_num_rounds": args.max_num_rounds,
+        "curator_frequency": args.curator_frequency,
+        "eval_steps": args.eval_steps,
+        "online_eval_frequency": args.online_eval_frequency,
+        "save_steps": args.save_steps,
+        "playbook_token_budget": args.playbook_token_budget,
+        "task_name": args.task_name,
+        "mode": args.mode,
+        "json_mode": args.json_mode,
+        "no_ground_truth": args.no_ground_truth,
+        "save_dir": args.save_path,
+        "test_workers": args.test_workers,
+        "initial_playbook_path": args.initial_playbook_path,
+        "api_provider": api_provider,
+        "batch_size": args.batch_size,
+        # Reproducibility: the exact generation settings of this run
+        "llm_profile": str(args.llm_profile),
+        "temperature": temperature,
+        "extra_body": extra_body,
+        "max_tokens": max_tokens,
+        "cad_timeout_s": args.timeout_s,
+        "cad_verify_roundtrip": not args.no_roundtrip,
+        "cad_data_config": str(args.data_config),
+        "limit": args.limit,
+    }
+
+    try:
+        results = ace_system.run(
+            mode=args.mode,
+            train_samples=train_samples,
+            val_samples=val_samples,
+            test_samples=test_samples,
+            data_processor=processor,
+            config=config,
+        )
+    finally:
+        # Always persist execution evidence, even if ACE aborts mid-run.
+        summary_path = processor.write_summary(Path(args.save_path) / "cad_execution_summary.json")
+        print("\nCAD execution summary:")
+        print(json.dumps(processor.stats(), ensure_ascii=False, indent=2))
+        print(f"Summary written to {summary_path}")
+
+    return results
+
+
+if __name__ == "__main__":
+    main()

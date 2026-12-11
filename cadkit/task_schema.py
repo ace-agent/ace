@@ -151,6 +151,7 @@ class CadTask:
             "units": self.units,
             "constraints": self.constraints,
             "tolerances": self.tolerances,
+            "output_format": self.output_format,
         }
 
     def to_sample(self) -> Dict[str, Any]:
@@ -160,7 +161,19 @@ class CadTask:
         * ``context``  - structured JSON summary (also what the Curator sees).
         * ``target``   - JSON string with the grading payload (see
           :meth:`constraints_payload`).
+
+        Metadata keys starting with ``_`` are private: they are kept in
+        ``others["metadata"]`` but **never** sent to the model. Use them for
+        oracle information such as expected face counts, which would otherwise
+        leak the answer into the prompt and let the Curator memorise it.
         """
+        public_metadata = {
+            key: value for key, value in self.metadata.items() if not key.startswith("_")
+        }
+        private_metadata = {
+            key: value for key, value in self.metadata.items() if key.startswith("_")
+        }
+
         constraint_lines = [
             f"- {name}: {json.dumps(value, ensure_ascii=False, sort_keys=True)}"
             for name, value in self.constraints.items()
@@ -188,7 +201,7 @@ class CadTask:
                 "tolerances": self.tolerances,
                 "output_format": self.output_format,
                 "reference_model": self.reference_model,
-                "metadata": self.metadata,
+                "metadata": public_metadata,
             },
             ensure_ascii=False,
             sort_keys=True,
@@ -199,7 +212,12 @@ class CadTask:
             "context": context,
             "question": "\n".join(question_parts),
             "target": json.dumps(self.constraints_payload(), ensure_ascii=False, sort_keys=True),
-            "others": {"task_id": self.task_id, "metadata": self.metadata},
+            "others": {
+                "task_id": self.task_id,
+                "metadata": self.metadata,
+                "public_metadata": public_metadata,
+                "private_metadata": private_metadata,
+            },
         }
 
 
@@ -211,15 +229,23 @@ def parse_target(target: str) -> Dict[str, Any]:
     """
     if isinstance(target, dict):
         return dict(target)
+    empty = {
+        "task_id": None,
+        "constraints": {},
+        "tolerances": {},
+        "units": "mm",
+        "output_format": "step",
+    }
     try:
         parsed = json.loads(target)
     except (TypeError, ValueError):
-        return {"task_id": None, "constraints": {}, "tolerances": {}, "units": "mm"}
+        return dict(empty)
     if not isinstance(parsed, dict):
-        return {"task_id": None, "constraints": {}, "tolerances": {}, "units": "mm"}
+        return dict(empty)
     parsed.setdefault("constraints", {})
     parsed.setdefault("tolerances", {})
     parsed.setdefault("units", "mm")
+    parsed.setdefault("output_format", "step")
     return parsed
 
 

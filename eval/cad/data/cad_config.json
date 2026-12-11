@@ -1,0 +1,7 @@
+{
+  "cad_seed": {
+    "train_data": "eval/cad/data/cad_seed_train.jsonl",
+    "val_data": "eval/cad/data/cad_seed_val.jsonl",
+    "test_data": "eval/cad/data/cad_seed_test.jsonl"
+  }
+}

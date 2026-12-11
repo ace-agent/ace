@@ -6,6 +6,7 @@ remaining behaviour through static checks.
 """
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -83,6 +84,20 @@ def test_successful_run_produces_all_artifacts(cad_workdir):
     assert (workdir / REPORT_FILENAME).exists()
     assert (workdir / RUNNER_RESULT_FILENAME).exists()
     assert result["step_path"] and result["step_path"].endswith(STEP_FILENAME)
+
+
+def test_relative_workdir_is_resolved_by_the_parent(cad_workdir, monkeypatch):
+    """The child runs with cwd=workdir; a relative path must not be re-resolved there."""
+    monkeypatch.chdir(cad_workdir)
+    result = run(BOX_PROGRAM, make_task(), "relrun")
+
+    assert result["status"] == "success"
+    expected = cad_workdir / "relrun"
+    assert Path(result["report_path"]).parent == expected.resolve()
+    assert (expected / STEP_FILENAME).exists()
+    # no nested "relrun/relrun" or "relrun/<save path>" tree was created
+    assert not (expected / "relrun").exists()
+    assert not (expected / "results").exists()
 
 
 def test_roundtrip_is_reported_for_step_output(cad_workdir):

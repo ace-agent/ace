@@ -15,7 +15,16 @@ class Generator:
     from a playbook and previous reflections.
     """
     
-    def __init__(self, api_client, api_provider, model: str, max_tokens: int = 4096):
+    def __init__(
+        self,
+        api_client,
+        api_provider,
+        model: str,
+        max_tokens: int = 4096,
+        prompt_template: Optional[str] = None,
+        temperature: float = 0.0,
+        extra_body: Optional[Dict[str, Any]] = None,
+    ):
         """
         Initialize the Generator agent.
         
@@ -24,11 +33,20 @@ class Generator:
             api_provider: API provider for LLM calls
             model: Model name to use for generation
             max_tokens: Maximum tokens for generation
+            prompt_template: Optional prompt template override (default: GENERATOR_PROMPT).
+                Must accept the same four positional fields, in this order:
+                playbook, reflection, question, context.
+            temperature: Sampling temperature
+            extra_body: Optional provider-specific request fields (e.g. DeepSeek
+                thinking mode / reasoning effort)
         """
         self.api_client = api_client
         self.api_provider = api_provider
         self.model = model
         self.max_tokens = max_tokens
+        self.prompt_template = prompt_template or GENERATOR_PROMPT
+        self.temperature = temperature
+        self.extra_body = extra_body
     
     def generate(
         self,
@@ -56,7 +74,7 @@ class Generator:
             Tuple of (full_response, bullet_ids_used, call_info)
         """
         # Format the prompt
-        prompt = GENERATOR_PROMPT.format(playbook, reflection, question, context)
+        prompt = self.prompt_template.format(playbook, reflection, question, context)
         
         response, call_info = timed_llm_call(
             self.api_client,
@@ -67,7 +85,9 @@ class Generator:
             call_id=call_id,
             max_tokens=self.max_tokens,
             log_dir=log_dir,
-            use_json_mode=use_json_mode
+            use_json_mode=use_json_mode,
+            temperature=self.temperature,
+            extra_body=self.extra_body,
         )
         
         # Extract bullet IDs if using retrieval and reason mode

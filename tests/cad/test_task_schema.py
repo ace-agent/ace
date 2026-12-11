@@ -112,6 +112,18 @@ def test_sample_question_lists_constraints_and_units():
     assert "Output format: step" in question
 
 
+def test_private_metadata_never_reaches_the_prompt():
+    raw = dict(VALID, metadata={"difficulty": "easy", "_reference_faces": 6})
+    sample = CadTask.from_dict(raw).to_sample()
+
+    context = json.loads(sample["context"])
+    assert "difficulty" in context["metadata"]
+    assert "_reference_faces" not in context["metadata"]
+    assert "reference_faces" not in sample["question"]
+    # still available to tooling, just not to the model
+    assert sample["others"]["private_metadata"]["_reference_faces"] == 6
+
+
 def test_parse_target_is_tolerant_of_bad_input():
     assert parse_target("not json")["constraints"] == {}
     assert parse_target("")["task_id"] is None

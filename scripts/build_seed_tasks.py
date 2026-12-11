@@ -1,0 +1,244 @@
+"""Build the CAD seed task dataset with kernel-computed ground truth.
+
+Ground truth (solid count, bounding box, volume) is measured by running each
+reference program through CadQuery/OCP; nothing is typed in by hand. Re-run this
+script whenever the reference programs change::
+
+    & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe scripts\\build_seed_tasks.py
+
+Outputs:
+    eval/cad/data/cad_seed_{train,val,test}.jsonl
+    eval/cad/data/cad_config.json
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+import cadquery as cq  # noqa: E402
+
+from cadkit.geometry_inspector import inspect_workplane  # noqa: E402
+from cadkit.sandbox import check_program_source  # noqa: E402
+
+DATA_DIR = REPO_ROOT / "eval" / "cad" / "data"
+
+BOX = "cq.Workplane(\"XY\").box(60, 40, 10)"
+
+
+# ---------------------------------------------------------------------------
+# task definitions: (id, split, difficulty, tags, instruction, coordinate
+# system, reference program)
+# ---------------------------------------------------------------------------
+TASKS = [
+    (
+        "cad-seed-001", "train", "easy", ["primitive", "box"],
+        "Create a rectangular block 60 mm (X) by 40 mm (Y) by 10 mm (Z), centred at "
+        "the origin, with faces perpendicular to the X, Y and Z axes.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        f'import cadquery as cq\n\nresult = {BOX}\n',
+    ),
+    (
+        "cad-seed-002", "train", "easy", ["primitive", "cylinder"],
+        "Create an upright cylinder of diameter 40 mm and height 20 mm whose base "
+        "lies on the XY plane and whose axis is the Z axis.",
+        {"origin": "base_centre", "axes": {"x": "radial", "y": "radial", "z": "cylinder_axis"}},
+        'import cadquery as cq\n\nresult = cq.Workplane("XY").circle(20).extrude(20)\n',
+    ),
+    (
+        "cad-seed-003", "train", "medium", ["profile", "extrude", "l_shape"],
+        "Extrude an L-shaped profile 10 mm thick. The profile lies in the XY plane: "
+        "a 60 mm x 15 mm leg along the X axis plus a 25 mm x 25 mm leg going up in Y, "
+        "outer corner at the origin.",
+        {"origin": "profile_outer_corner", "axes": {"x": "length", "y": "height", "z": "extrusion"}},
+        'import cadquery as cq\n\n'
+        'result = (\n'
+        '    cq.Workplane("XY")\n'
+        '    .polyline([(0, 0), (60, 0), (60, 15), (25, 15), (25, 40), (0, 40)])\n'
+        '    .close()\n'
+        '    .extrude(10)\n'
+        ')\n',
+    ),
+    (
+        "cad-seed-004", "train", "easy", ["hole", "through_hole"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and drill a single "
+        "6 mm diameter hole through it along the Z axis at the centre of the top face.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().hole(6)\n',
+    ),
+    (
+        "cad-seed-005", "train", "medium", ["hole", "pattern"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and drill four 5 mm "
+        "diameter through holes on the top face at (+-20, +-12) mm.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = (\n'
+        f'    {BOX}\n'
+        '    .faces(">Z").workplane()\n'
+        '    .pushPoints([(-20, -12), (20, -12), (20, 12), (-20, 12)])\n'
+        '    .hole(5)\n'
+        ')\n',
+    ),
+    (
+        "cad-seed-006", "train", "medium", ["fillet", "vertical_edges"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, then fillet its four "
+        "vertical edges with radius 3 mm.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.edges("|Z").fillet(3)\n',
+    ),
+    (
+        "cad-seed-007", "val", "medium", ["chamfer", "vertical_edges"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, then chamfer its four "
+        "vertical edges with a 2 mm chamfer.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.edges("|Z").chamfer(2)\n',
+    ),
+    (
+        "cad-seed-008", "val", "medium", ["boss", "union"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and add a 20 mm "
+        "diameter cylindrical boss, 5 mm tall, centred on the top face.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().circle(10).extrude(5)\n',
+    ),
+    (
+        "cad-seed-009", "val", "medium", ["pocket", "cut"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and cut a centred "
+        "rectangular pocket 30 mm (X) by 20 mm (Y) and 5 mm deep into the top face.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().rect(30, 20).cutBlind(-5)\n',
+    ),
+    (
+        "cad-seed-010", "test", "hard", ["slot", "cut"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and cut a straight slot "
+        "through it. The slot follows the X axis, is 30 mm long and 8 mm wide, and is "
+        "cut through the whole thickness.",
+        {"origin": "part_centre", "axes": {"x": "slot_direction", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().slot2D(30, 8).cutThruAll()\n',
+    ),
+    (
+        "cad-seed-011", "test", "hard", ["fillet", "hole", "combination"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, fillet its four "
+        "vertical edges with radius 3 mm, then drill a 6 mm diameter through hole at "
+        "the centre of the top face.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.edges("|Z").fillet(3)\n'
+        'result = result.faces(">Z").workplane().hole(6)\n',
+    ),
+    (
+        "cad-seed-012", "test", "hard", ["boss", "hole", "combination"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, add a 20 mm diameter "
+        "cylindrical boss 5 mm tall on the top face, then drill a 5 mm diameter hole "
+        "straight through the boss and the block along the Z axis.",
+        {"origin": "part_centre", "axes": {"x": "length", "y": "width", "z": "height"}},
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().circle(10).extrude(5)\n'
+        'result = result.faces(">Z").workplane().hole(5)\n',
+    ),
+]
+
+
+def build_task(spec):
+    task_id, split, difficulty, tags, instruction, coord, program = spec
+
+    violations = check_program_source(program)
+    if violations:
+        raise ValueError(f"{task_id}: reference program violates policy: {violations}")
+
+    namespace = {"__name__": "__reference_program__"}
+    exec(compile(program, f"{task_id}_reference.py", "exec"), namespace)  # noqa: S102 - trusted reference
+    workplane = namespace.get("result")
+    if workplane is None:
+        raise ValueError(f"{task_id}: reference program did not set 'result'")
+
+    report = inspect_workplane(workplane)
+    shape = report["shape"]
+    if shape["is_null"] or not shape["is_valid"]:
+        raise ValueError(f"{task_id}: reference geometry is null or invalid")
+
+    return {
+        "task_id": task_id,
+        "instruction": instruction,
+        "units": "mm",
+        "coordinate_system": coord,
+        "constraints": {
+            "expected_solid_count": shape["solid_count"],
+            "bbox_size": {
+                "x": round(shape["bbox_size"][0], 6),
+                "y": round(shape["bbox_size"][1], 6),
+                "z": round(shape["bbox_size"][2], 6),
+            },
+            "volume": {"target": round(shape["volume"], 6)},
+        },
+        "tolerances": {"length": 0.01, "volume_rel": 0.001},
+        "output_format": "step",
+        "metadata": {
+            "difficulty": difficulty,
+            "tags": tags,
+            "split": split,
+            "source": "programmatic_reference",
+            "license": "CC0-1.0",
+            "ground_truth_method": (
+                f"cadquery {cq.__version__} / OCP kernel: reference program executed "
+                "and measured by cadkit.geometry_inspector"
+            ),
+            # Private (underscore-prefixed) metadata is never shown to the model:
+            # face/edge counts would leak the expected answer into the prompt.
+            "_reference_faces": report["topology"]["faces"],
+            "_reference_edges": report["topology"]["edges"],        },
+    }
+
+
+def main() -> int:
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+    built = {"train": [], "val": [], "test": []}
+    for spec in TASKS:
+        task = build_task(spec)
+        built[task["metadata"]["split"]].append(task)
+        volume = task["constraints"]["volume"]["target"]
+        bbox = task["constraints"]["bbox_size"]
+        print(
+            f"{task['task_id']:14s} split={task['metadata']['split']:5s} "
+            f"solids={task['constraints']['expected_solid_count']} "
+            f"volume={volume:.3f} bbox=({bbox['x']}, {bbox['y']}, {bbox['z']})"
+        )
+
+    paths = {}
+    for split, tasks in built.items():
+        path = DATA_DIR / f"cad_seed_{split}.jsonl"
+        path.write_text(
+            "\n".join(json.dumps(task, ensure_ascii=False, sort_keys=True) for task in tasks)
+            + "\n",
+            encoding="utf-8",
+        )
+        paths[split] = str(path.relative_to(REPO_ROOT)).replace("\\", "/")
+        print(f"wrote {len(tasks):2d} tasks -> {paths[split]}")
+
+    config = {
+        "cad_seed": {
+            "train_data": paths["train"],
+            "val_data": paths["val"],
+            "test_data": paths["test"],
+        }
+    }
+    config_path = DATA_DIR / "cad_config.json"
+    config_path.write_text(json.dumps(config, indent=2), encoding="utf-8")
+    print(f"wrote {config_path.relative_to(REPO_ROOT)}")
+    print(f"total tasks: {sum(len(v) for v in built.values())}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

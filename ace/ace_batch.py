@@ -38,7 +38,12 @@ class ACEBatch:
         max_tokens: int = 4096,
         initial_playbook: Optional[str] = None,
         use_bulletpoint_analyzer: bool = False,
-        bulletpoint_analyzer_threshold: float = 0.90
+        bulletpoint_analyzer_threshold: float = 0.90,
+        temperature: float = 0.0,
+        extra_body: Optional[Dict[str, Any]] = None,
+        generator=None,
+        reflector=None,
+        curator=None,
     ):
         """
         Initialize the ACE system.
@@ -52,15 +57,32 @@ class ACEBatch:
             initial_playbook: Initial playbook content (optional)
             use_bulletpoint_analyzer: Whether to use bulletpoint analyzer for deduplication
             bulletpoint_analyzer_threshold: Similarity threshold for bulletpoint analyzer (0-1)
+            temperature: Sampling temperature forwarded to the default agents
+            extra_body: Optional provider-specific request fields forwarded to default agents
+            generator: Optional pre-built Generator instance
+            reflector: Optional pre-built Reflector instance
+            curator: Optional pre-built Curator instance
         """
         # Initialize API clients
         generator_client, reflector_client, curator_client = initialize_clients(api_provider)
 
-        # Initialize the three agents
+        # Initialize the three agents (injected instances win over defaults)
         self.api_provider = api_provider
-        self.generator = Generator(generator_client, api_provider, generator_model, max_tokens)
-        self.reflector = Reflector(reflector_client, api_provider, reflector_model, max_tokens)
-        self.curator = Curator(curator_client, api_provider, curator_model, max_tokens)
+        self.generator = generator if generator is not None else Generator(
+            generator_client, api_provider, generator_model, max_tokens,
+            temperature=temperature, extra_body=extra_body,
+        )
+        self.reflector = reflector if reflector is not None else Reflector(
+            reflector_client, api_provider, reflector_model, max_tokens,
+            temperature=temperature, extra_body=extra_body,
+        )
+        self.curator = curator if curator is not None else Curator(
+            curator_client, api_provider, curator_model, max_tokens,
+            temperature=temperature, extra_body=extra_body,
+        )
+
+        self.temperature = temperature
+        self.extra_body = extra_body
         
         # Initialize bulletpoint analyzer if requested and available
         self.use_bulletpoint_analyzer = use_bulletpoint_analyzer

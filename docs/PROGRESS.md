@@ -132,14 +132,63 @@ python examples/cad/demo_executor.py   →  examples run: 4 | failed: 0
 
 ---
 
-## Phase 3 — 接入 Generator ⏳ 下一步
+## Phase 3 — 接入 Generator ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE3_PLAN.md`：`llm.py` 透传 `extra_body`、ACE 注入三角色实例、CAD Generator prompt、`eval/cad/data_processor.py`（带执行缓存）、`eval/cad/run.py`、20 条种子任务数据集。
+### 交付物
+
+| 文件 | 作用 |
+|---|---|
+| `llm.py` | `timed_llm_call` 新增 `temperature` / `extra_body` 参数，并写入调用日志 |
+| `ace/core/{generator,reflector,curator}.py` | 新增 `temperature` / `extra_body`；Generator 支持 `prompt_template`，Reflector 支持 `prompt_template` / `prompt_template_no_gt` |
+| `ace/ace.py`、`ace/ace_batch.py` | `ACE.__init__` 支持注入 `generator` / `reflector` / `curator` 实例，并把 `temperature` / `extra_body` 写入 `run_config.json` |
+| `eval/cad/prompts/cad_generator.py` | CAD Generator prompt（4 个位置字段与官方一致；硬约束与 `cadkit.sandbox` 对齐） |
+| `eval/cad/data_processor.py` | 三方法 + `(program, target)` 结果缓存 + 证据留存 + 统计/汇总 |
+| `eval/cad/run.py` | CAD 任务入口：读 LLM profile、注入 CAD Generator、`test_workers=4`、`--limit` 冒烟、finally 写汇总 |
+| `scripts/build_seed_tasks.py` | 用参考程序在内核里跑出 GT，生成 12 条种子任务（6/3/3） |
+| `eval/cad/data/*.jsonl`、`cad_config.json` | 种子数据集与配置 |
+| `tests/cad/{test_data_processor,test_run_wiring}.py` | 新增 20 个测试 |
+
+### 测试与实跑结果
+
+| 项目 | 结果 |
+|---|---|
+| `pytest tests/cad` | **112 passed in 52.43s** |
+| `eval_only`（test 前 2 条） | accuracy 0.5（1/2）：一条成功、一条 `kernel_operation_failed` |
+| `offline`（每 split 前 2 条，1 epoch） | 初始 1.0 / 最终 1.0；6 次执行全部 `success` |
+| 官方 `eval.finance.run --help`、`eval.mind2web` 导入 | 未受影响 |
+
+### 冒烟中观察到的真实行为（对论文有用）
+
+1. **同一任务存在多个有效程序**：`cad-seed-011` 的参考解用 `hole(6)`，模型用 `circle(3).cutThruAll()`，几何等价、评分通过 → 说明不能只比对源码。
+2. **真实内核失败**：`cad-seed-010`（槽）模型用 `box(30,8,20).edges("|Z").fillet(4)` 当槽刀，r=4 等于宽度一半 → `StdFail_NotDone`。这正是 Phase 4 想研究的可诊断失败。
+3. **纯文本反思会写入任务特异常数**：Curator 把 `60*40*10=24000`、`25132.741229` 写进 Playbook（见 `docs/PHASE4_PLAN.md` §7）→ Phase 4/6 的核心量化指标之一。
+4. `helpful/harmful` 机制正常：跑批后出现 `helpful=0 harmful=1` 的条目。
+
+### 冒烟中修掉的 3 个真实缺陷
+
+| # | 缺陷 | 影响 | 修复 |
+|---|---|---|---|
+| 1 | `subprocess` 子进程的环境里缺 `USERPROFILE` | CadQuery/OCCT 展开 `~` 直接崩溃 | Phase 2 已修（`build_child_env`） |
+| 2 | 官方 `utils.evaluate_test_set` 打印 emoji，中文 Windows 控制台 GBK 编码崩溃 | 跑完 LLM/ CAD 后整个 run 失败 | `eval/cad/run.py` 启动时把 stdout/stderr 重配为 UTF-8（不改官方代码） |
+| 3 | `execute_program` 收到**相对** workdir 时，子进程以 workdir 为 cwd 再次解析该相对路径 | 产物写进 `<workdir>/results/...` 嵌套目录，父进程读不到 → 全部 `inner_error` | `workdir = Path(workdir).resolve()`，并加回归测试 |
+| 4 | 数据集 `metadata.reference_faces/edges`（oracle）随 context 进入 prompt | Curator 直接学到期望面数（答案泄漏） | 约定 `_` 前缀为私有 metadata，`to_sample()` 过滤；已重建数据集 |
+
+### 变更文件
+
+- 修改：`llm.py`、`ace/ace.py`、`ace/ace_batch.py`、`ace/core/{generator,reflector,curator}.py`、`cadkit/{executor,task_schema}.py`
+- 新增：`eval/cad/{run.py,data_processor.py,prompts/cad_generator.py}`、`eval/cad/data/*`、`scripts/build_seed_tasks.py`、`tests/cad/{test_data_processor,test_run_wiring}.py`
+- 文档：`docs/PHASE4_PLAN.md`
+
+---
+
+## Phase 4 — 几何证据驱动 Reflector ⏳ 下一步
+
+详细方案见 `docs/PHASE4_PLAN.md`：`build_reflection_brief`、`utils.build_environment_feedback` 钩子（4 处写死字符串）、CAD Reflector prompt（observations/hypotheses/lessons/evidence_refs）、证据校验与丢弃统计。
 
 ---
 
 ## 待确认事项
 
-1. ~~**DeepSeek API key**~~：已配置并实测可用（`deepseek-flash`、`deepseek-v4-pro`）。
-2. ~~**实验用模型与思考模式**~~：已定 `deepseek-flash` + `thinking=enabled` + `reasoning_effort=high` + `temperature=0`，落在 `configs/llm/deepseek_flash_high.json`；Phase 3 需要给 `llm.timed_llm_call` 加 `extra_body` 透传才会真正生效。
-3. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
+1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置并实测生效（`extra_body` 已到达 API，日志可查）。
+2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
+3. **实验规模**：Phase 6 需要决定种子集扩到多少条、每任务跑几次、B0–B4 的预算上限（目前 12 条种子任务仅够冒烟）。

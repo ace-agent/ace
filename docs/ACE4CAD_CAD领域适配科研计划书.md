@@ -443,7 +443,7 @@ CAD task
 ✅ 已交付（2026-12-10）：`cadkit/task_schema.py`（9 字段 + 严格校验 + ACE 样本映射）、`cadkit/sandbox.py`（AST 白名单 + 子进程隔离）、`cadkit/runner.py`（子进程受信入口）、`cadkit/executor.py`（编排 + 父进程评分），四件产物按约定命名；`examples/cad/` 4 个任务 + 4 个参考程序 + 演示脚本；`pytest tests/cad` → 91 passed，`demo_executor.py` 4/4 通过。
 ⚠️ 安全边界须如实声明：当前是「子进程 + AST 白名单 + 超时 + 环境隔离」，**不是**容器级沙箱；网络仅靠 AST 禁 `socket/urllib`，未做 OS 级封锁。论文与 README 里不要写成「安全沙箱」。
 
-### Phase 3：接入 Generator（约 1–2 天）⏳ 下一步
+### Phase 3：接入 Generator（约 1–2 天）✅ 已完成（2026-12-11）
 
 **目标**：让 Generator 生成 CAD 计划和分段 CadQuery 代码。
 
@@ -451,7 +451,10 @@ CAD task
 
 详细文件级方案见 `docs/PHASE3_PLAN.md`（含 `llm.py` 透传 `extra_body`、ACE 三角色注入、CAD prompt、带缓存的 DataProcessor、`eval/cad/run.py`、20 条种子任务）。
 
-### Phase 4：接入 Validator 与 Reflector（约 2–3 天）
+✅ 已交付（2026-12-11）：`llm.py` 支持 `temperature`/`extra_body`；`Generator/Reflector/Curator` 支持 prompt 模板与思考参数注入；`ACE/ACEBatch` 支持实例注入并把生成设置写入 `run_config.json`；`eval/cad/{run.py,data_processor.py,prompts/cad_generator.py}`；`scripts/build_seed_tasks.py` 生成 12 条种子任务（GT 由内核计算）。
+⚠️ 相对原计划的偏差：种子集先做 12 条（6/3/3）用于冒烟，Phase 6 前再扩到 20+；安全边界仍是子进程 + AST 白名单（非容器沙箱）。
+
+### Phase 4：接入 Validator 与 Reflector（约 2–3 天）⏳ 下一步
 
 **目标**：Reflector 根据真实几何证据总结经验。
 
@@ -685,7 +688,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
   - 旧名 `deepseek-chat` / `deepseek-reasoner` 是 V3.x 时代的别名，**已下线**，不能再用于论文实验。
   - 这两个模型**默认开启思考模式**，可用 `extra_body={"thinking": {"type": "enabled/disabled"}}` 或 `reasoning_effort: low/high/max` 控制；`llm.timed_llm_call` 目前不透传 `extra_body`，Phase 3 需补一个可选参数并写入 `run_config.json`，否则实验无法声明思考设置。
 - **当前唯一阻塞项**：~~尚未提供 `DEEPSEEK_API_KEY`~~ 已解决（2026-12-10 填入并实测）。现在 Phase 3+ 的 LLM 环节可以执行；Phase 0 的「官方示例跑通」待跑（`eval/finance/run.py` 的 `--api_provider` 选项里还没有 `deepseek`，属于一行改动）。
-- **进度**：Phase 0、Phase 1、Phase 2 已完成；下一步 Phase 3（接入 Generator，方案见 `docs/PHASE3_PLAN.md`）。详见 `docs/PROGRESS.md`。
+- **进度**：Phase 0、1、2、3 已完成（`pytest tests/cad` → 112 passed；真实 API 跑通 `eval_only` 与 `offline`）；下一步 Phase 4（几何证据驱动 Reflector，方案见 `docs/PHASE4_PLAN.md`）。详见 `docs/PROGRESS.md`。
 - **实验用模型配置固定**：`configs/llm/deepseek_flash_high.json` → 三角色统一 `deepseek-flash`、`thinking=enabled`、`reasoning_effort=high`、`temperature=0.0`、`max_tokens=8192`。四个关键值必须同时出现在 `run_config.json` 里，否则实验不可复现。
 
 ### 14.2 必须记住的集成约束
@@ -700,6 +703,10 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | 6 | eval_only 模式没有反思与 Curator，只适用于「给定 playbook 评测」 | `ace/ace.py:331` |
 | 7 | Curator 实际只应用 ADD 操作，UPDATE/MERGE/DELETE 未实现 | `playbook_utils.py:96` |
 | 8 | STEP 导出失败不抛异常；空 Workplane `.val()` 是 `Vector`；`TopExp_Explorer` 计边翻倍 | 本机实测，见 `docs/BASELINE.md` §3.1 |
+| 9 | 官方 `utils.evaluate_test_set` 用 emoji 打印，中文 Windows（GBK）控制台会 `UnicodeEncodeError` | 入口 `eval/cad/run.py` 启动时重配 stdout/stderr 为 UTF-8 |
+| 10 | `execute_program` 的 workdir 若是相对路径，子进程会以自身 cwd 再解析一次 | 已在 executor 内 `resolve()` |
+| 11 | 任务 `metadata` 会整体进入 prompt（`to_sample` 的 context） | oracle 信息必须放在 `_` 前缀的私有 metadata 中 |
+| 12 | 纯文本反思会把训练任务的具体常数写进 Playbook（实测：24000、25132.741229） | Phase 4/6 用「任务特异常数比例」量化；Phase 5 用 applicability 约束 |
 
 ### 14.3 文档索引
 
@@ -710,6 +717,9 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | `docs/BASELINE.md` | Git / Python / 依赖版本、CadQuery-OCP 实测结果与踩坑 |
 | `docs/PHASE1_PLAN.md` | Phase 1 的文件级实施细节（接口、报告 schema、测试用例、命令） |
 | `docs/PHASE3_PLAN.md` | Phase 3（接入 Generator）的文件级实施方案 |
+| `docs/PHASE4_PLAN.md` | Phase 4（几何证据驱动 Reflector）的文件级实施方案 |
 | `docs/PROGRESS.md` | 每阶段进度、关键发现、待确认事项 |
 | `configs/llm/deepseek_flash_high.json` | 三角色 LLM 配置（模型/温度/思考模式/max_tokens） |
 | `examples/cad/` | 4 个示例任务 + 4 个参考程序 + 无 LLM 端到端演示 |
+| `eval/cad/` | ACE 适配层：入口、DataProcessor、CAD Generator prompt、种子数据集 |
+| `scripts/build_seed_tasks.py` | 用参考程序在内核里生成 GT 并写出数据集 |

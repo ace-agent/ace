@@ -13,7 +13,8 @@ import openai
 from logger import log_llm_call, log_problematic_request
 
 def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_tokens=4096, log_dir=None,
-                   sleep_seconds=15, retries_on_timeout=1000, attempt=1, use_json_mode=False):
+                   sleep_seconds=15, retries_on_timeout=1000, attempt=1, use_json_mode=False,
+                   temperature=0.0, extra_body=None):
     """
     Make a timed LLM call with error handling and retry logic.
     
@@ -37,6 +38,11 @@ def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_token
         retries_on_timeout: Maximum number of retries for timeouts/rate limits/empty responses
         attempt: Current attempt number (for recursive calls)
         use_json_mode: Whether to use JSON mode for structured output
+        temperature: Sampling temperature (default 0.0)
+        extra_body: Optional provider-specific body fields, e.g.
+            {"thinking": {"type": "enabled"}, "reasoning_effort": "high"} for DeepSeek.
+            Forwarded verbatim as the request's ``extra_body``; needed to pin
+            thinking-mode settings for reproducible experiments.
     
     Returns:
         tuple: (response_text, call_info_dict)
@@ -67,13 +73,17 @@ def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_token
             api_params = {
                 "model": model,
                 "messages": [{"role": "user", "content": prompt}],
-                "temperature": 0.0,
+                "temperature": temperature,
                 max_tokens_key: max_tokens
             }
             
             # Add JSON mode if requested
             if use_json_mode:
                 api_params["response_format"] = {"type": "json_object"}
+
+            # Provider-specific fields (e.g. DeepSeek thinking mode / effort)
+            if extra_body:
+                api_params["extra_body"] = dict(extra_body)
             call_start = time.time()
             response = active_client.chat.completions.create(**api_params)
             call_end = time.time()
@@ -95,6 +105,8 @@ def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_token
                 "model": model,
                 "prompt": prompt,
                 "response": response_content,
+                "temperature": temperature,
+                "extra_body": extra_body,
                 "prompt_time": prompt_time - start_time,
                 "response_time": response_time - prompt_time,
                 "total_time": total_time,
