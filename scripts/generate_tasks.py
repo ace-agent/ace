@@ -355,6 +355,115 @@ def _cylinder_hole_instruction(p: Dict[str, Any], style: str) -> str:
     )
 
 
+
+# ---------------------------------------------------------------------------
+# hard composition families (multiple interacting features + tight tolerance)
+# ---------------------------------------------------------------------------
+def _hard_plate_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(70, 111, 10))
+    W = rng.choice(range(40, 71, 10))
+    T = rng.choice(range(10, 21, 2))
+    return {
+        "L": L, "W": W, "T": T,
+        "px": rng.choice(range(int(L * 0.3), int(L * 0.45), 5)),
+        "py": rng.choice(range(int(W * 0.2), int(W * 0.35), 5)),
+        "d1": rng.choice((4, 5, 6)),
+        "d2": rng.choice((5, 6, 8)),
+        "pw": rng.choice(range(20, 41, 5)),
+        "pd": rng.choice(range(14, 31, 4)),
+        "depth": rng.choice((4, 5, 6)),
+        "r": rng.choice((2, 3)),
+    }
+
+
+def _hard_plate_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]})\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, -{p["py"]}), ({p["px"]}, -{p["py"]})]).hole({p["d1"]})\n'
+        f'result = result.faces(">Z").workplane().rect({p["pw"]}, {p["pd"]}).cutBlind(-{p["depth"]})\n'
+        f'result = result.faces(">Z").workplane().center(0, {p["py"]}).hole({p["d2"]})\n'
+        f'result = result.edges("|Z").fillet({p["r"]})\n'
+    )
+
+
+def _hard_plate_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    px, py = _fmt(p["px"]), _fmt(p["py"])
+    d1, d2 = _fmt(p["d1"]), _fmt(p["d2"])
+    pw, pd, depth, r = _fmt(p["pw"]), _fmt(p["pd"]), _fmt(p["depth"]), _fmt(p["r"])
+    if style == "terse":
+        return (
+            f"Plate {L} x {W} x {T} mm. Two D{d1} holes at (+-{px}, -{py}), "
+            f"pocket {pw} x {pd} x {depth} deep, one D{d2} hole at (0, {py}), vertical fillet R{r}."
+        )
+    if style == "standard":
+        return (
+            f"Create a {L} x {W} x {T} mm block centred at the origin. Drill two {d1} mm through "
+            f"holes at (+-{px}, -{py}) mm, cut a centred rectangular pocket {pw} mm (X) by {pd} mm "
+            f"(Y) and {depth} mm deep, drill one {d2} mm through hole at (0, {py}) mm, then fillet "
+            f"the four vertical edges with radius {r} mm."
+        )
+    return (
+        f"A support plate {L} mm by {W} mm by {T} mm is centred at the origin. Two locating holes "
+        f"of {d1} mm diameter sit at x = +-{px} mm and y = -{py} mm. A centred recess {pw} x {pd} mm "
+        f"is milled {depth} mm deep into the top face. A single {d2} mm hole is drilled at x = 0, "
+        f"y = {py} mm. All four vertical edges are rounded to {r} mm. Envelope {L} x {W} x {T} mm."
+    )
+
+
+def _hard_housing_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(90, 131, 10))
+    W = rng.choice(range(60, 91, 10))
+    T = rng.choice(range(16, 27, 2))
+    return {
+        "L": L, "W": W, "T": T,
+        "pw": rng.choice(range(int(L * 0.5), int(L * 0.7), 5)),
+        "pd": rng.choice(range(int(W * 0.5), int(W * 0.7), 5)),
+        "depth": rng.choice((6, 8, 10)),
+        "d": rng.choice((4, 5, 6)),
+        "px": rng.choice(range(int(L * 0.35), int(L * 0.45), 4)),
+        "py": rng.choice(range(int(W * 0.3), int(W * 0.42), 4)),
+        "r": rng.choice((3, 4)),
+    }
+
+
+def _hard_housing_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]})\n'
+        f'result = result.faces(">Z").workplane().rect({p["pw"]}, {p["pd"]}).cutBlind(-{p["depth"]})\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, -{p["py"]}), ({p["px"]}, -{p["py"]}), '
+        f'({p["px"]}, {p["py"]}), (-{p["px"]}, {p["py"]})]).hole({p["d"]})\n'
+        f'result = result.edges("|Z").fillet({p["r"]})\n'
+    )
+
+
+def _hard_housing_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    pw, pd, depth = _fmt(p["pw"]), _fmt(p["pd"]), _fmt(p["depth"])
+    d, px, py, r = _fmt(p["d"]), _fmt(p["px"]), _fmt(p["py"]), _fmt(p["r"])
+    if style == "terse":
+        return (
+            f"Housing {L} x {W} x {T} mm, pocket {pw} x {pd} x {depth} deep, "
+            f"4 x D{d} holes at (+-{px}, +-{py}), vertical fillet R{r}."
+        )
+    if style == "standard":
+        return (
+            f"Create a {L} x {W} x {T} mm block centred at the origin, cut a centred pocket "
+            f"{pw} mm by {pd} mm and {depth} mm deep into the top face, drill four {d} mm through "
+            f"holes at (+-{px}, +-{py}) mm, then fillet the four vertical edges with radius {r} mm."
+        )
+    return (
+        f"An electronics housing {L} mm by {W} mm by {T} mm is centred at the origin. Its cavity "
+        f"is a centred pocket {pw} x {pd} mm, {depth} mm deep. Four mounting holes, {d} mm in "
+        f"diameter, pass through at (+-{px}, +-{py}) mm. The upright edges are rounded to {r} mm. "
+        f"Overall envelope {L} x {W} x {T} mm."
+    )
+
+
+
+
 FAMILIES: Dict[str, Tuple[Callable[[random.Random], Dict[str, Any]], Callable[[Dict[str, Any]], str], Callable[[Dict[str, Any], str], str], Dict[str, Any]]] = {
     "box": (_box_params, _box_program, _box_instruction, CENTRE),
     "cylinder": (_cylinder_params, _cylinder_program, _cylinder_instruction, BASE),
@@ -366,6 +475,10 @@ FAMILIES: Dict[str, Tuple[Callable[[random.Random], Dict[str, Any]], Callable[[D
     "chamfer": (_chamfer_params, _chamfer_program, _chamfer_instruction, CENTRE),
     "cylinder_hole": (_cylinder_hole_params, _cylinder_hole_program, _cylinder_hole_instruction, BASE),
 }
+
+
+FAMILIES["hard_plate"] = (_hard_plate_params, _hard_plate_program, _hard_plate_instruction, CENTRE)
+FAMILIES["hard_housing"] = (_hard_housing_params, _hard_housing_program, _hard_housing_instruction, CENTRE)
 
 
 def sample_parameters(family: str, rng: random.Random) -> Dict[str, Any]:
@@ -456,9 +569,18 @@ def _split_for(index: int, total: int) -> str:
     return "test"
 
 
-def generate(count: int, seed: int, styles: List[str]) -> List[Dict[str, Any]]:
+def generate(
+    count: int,
+    seed: int,
+    styles: List[str],
+    families: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
     rng = random.Random(seed)
-    families = sorted(FAMILIES)
+    selected = sorted(families) if families else sorted(FAMILIES)
+    unknown = [name for name in selected if name not in FAMILIES]
+    if unknown:
+        raise KeyError(f"unknown families: {unknown}; known: {sorted(FAMILIES)}")
+    families = selected
     tasks: List[Dict[str, Any]] = []
     seen: set = set()
 
@@ -493,10 +615,13 @@ def main() -> int:
     parser.add_argument("--count", type=int, default=200)
     parser.add_argument("--seed", type=int, default=7)
     parser.add_argument("--styles", default="standard,terse,verbose")
+    parser.add_argument("--families", default="",
+                        help="comma-separated subset of families (default: all)")
     args = parser.parse_args()
 
     styles = [style.strip() for style in args.styles.split(",") if style.strip()]
-    tasks = generate(args.count, args.seed, styles)
+    families = [name.strip() for name in args.families.split(",") if name.strip()]
+    tasks = generate(args.count, args.seed, styles, families or None)
 
     out_dir = Path(args.out)
     out_dir.mkdir(parents=True, exist_ok=True)
