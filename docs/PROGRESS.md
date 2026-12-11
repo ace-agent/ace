@@ -388,9 +388,53 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 7B — 对照实验与消融 ⏳ 下一步
+## Phase 7B-0 — Topology 判分 ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE7_PLAN.md`。基线与数据集判断已更新：主实验用**外部 120 条**（B0 ≈ 47%），自建 36 条作为适应集与同族迁移对照。下一步：`scripts/run_experiment.py`（B0–B4 × 外部集 × 3 次 + 消融 + 聚合）、`--grading-mode execution`（A4）、`docs/RESULTS.md`。
+### 实现
+
+| 层 | 改动 |
+|---|---|
+| `cadkit/features.py` | 新增 `derive_topology_spec()`：从参考几何派生 `faces` 与 `cylinders` 计数；**不派生 `edges`**（倒角等无害建模差异会让边数变化，容易误杀等价解） |
+| `cadkit/validator.py` | 新增 `_check_topology()`：支持 `faces/edges/vertices/cylinders` 任意子集，默认容差 0，可用 `topology.tolerance` 放宽 |
+| `derive_constraints_from_report` | 默认 `include_topology=True`，可关闭 |
+| `build_seed_tasks.py` / `import_external_tasks.py` | 派生约束自动带上 topology |
+| `tests/cad/test_features.py` | 新增 6 个用例：计数、等价构造共享拓扑、同体积不同形状被抓、容差放宽、可关闭 |
+
+### 为什么这样设计
+
+用探针验证了三种等价构造的拓扑一致性：
+
+| 构造 A | 构造 B | faces/edges/cylinders | 结论 |
+|---|---|---|---|
+| `hole(6)` | `circle(3).cutThruAll()` | 7/15/1 = 7/15/1 | 等价解通过 ✓ |
+| `circle(20).extrude(20)` | `cylinder(20,20)` | 3/3/1 = 3/3/1 | 等价解通过 ✓ |
+| 长方体 | 顶边 0.01 倒角（体积差 4e-5） | 6 vs 10 faces | 被判 FAIL（`topology.faces`）✓ |
+
+第二种对比正是拓扑判分的价值：体积、包围盒都在容差内，只有面数能识破。
+
+### 验证
+
+| 项目 | 结果 |
+|---|---|
+| `pytest tests/cad` | **221 passed in 62.58s** |
+| 合成 36 条 B0 | 97.2%（与加拓扑前一致，无假阴性） |
+| 外部 30 条 B0 | **50.0%**（加拓扑前 46.7%；无假阴性，仍处于可用区间） |
+
+### 变更文件
+
+- 修改：`cadkit/{features,validator}.py`、`scripts/{build_seed_tasks,import_external_tasks}.py`、`eval/cad/data/cad_seed_*.jsonl`、`tests/cad/test_features.py`
+
+---
+
+## Phase 7B — 数据筛选与实验矩阵 ⏳ 下一步
+
+按 `docs/DATA_PIPELINE.md` §6 的顺序，下一步是：
+
+1. `scripts/filter_tasks.py`：实现 G2（文本-约束一致性）、G3（去重）、G4（B0 可解性筛选），输出 `data/curated/` 与筛选报告；
+2. 对外部 120 条跑一次完整筛选（约 240 次调用），得到真实可用的外部子集；
+3. `scripts/generate_tasks.py`：程序化生成 200 条（模板 × 参数 × 特征组合，指令含 terse/standard/verbose 三档）；
+4. `scripts/run_experiment.py` + A4 `--grading-mode execution` + 两个消融开关；
+5. 预实验：5 组 × 40 条 × 2 次。
 
 ---
 
@@ -399,4 +443,4 @@ Reflector 输出（节选）：
 1. ~~DeepSeek API key / 模型与思考模式~~：已配置并生效。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
 3. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享；商用需换 UniCAD（CC BY 4.0，发布待确认）。
-4. **实验预算**：B0–B4 × 120 任务 × 3 次 ≈ 1800+ 次调用；建议先跑 40 条 × 2 次预实验再决定是否全量。
+4. **实验预算**：筛选（~240）+ 生成后筛选（~400）+ 预实验（~400）≈ 1000 次调用；全量实验另需 ~1800。

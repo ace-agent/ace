@@ -143,6 +143,10 @@ def validate(report: Dict[str, Any], spec: Optional[Dict[str, Any]] = None) -> D
     if wall_spec:
         checks.append(_check_wall_thickness(report, wall_spec))
 
+    topology_spec = spec.get("topology")
+    if topology_spec:
+        checks.extend(_check_topology(report, topology_spec))
+
     failed = [check["name"] for check in checks if not check["passed"]]
     return {"passed": not failed, "checks": checks, "failed_checks": failed}
 
@@ -256,3 +260,37 @@ def _check_wall_thickness(report: Dict[str, Any], spec: Dict[str, Any]) -> Dict[
     if measured is None:
         return _check("wall_thickness", False, expected, None, tolerance)
     return _check("wall_thickness", abs(measured - expected) <= tolerance, expected, measured, tolerance)
+
+
+def _check_topology(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Compare face / edge / vertex / cylinder counts with the reference shape.
+
+    Cheap but sharp: a shape with the same volume and bounding box rarely has the
+    same face count. ``tolerance`` defaults to 0 (exact) and can be relaxed when
+    an alternative modelling route legitimately splits faces.
+    """
+    topology = report.get("topology") or {}
+    tolerance = int(spec.get("tolerance", 0))
+    actual = {
+        "faces": int(topology.get("faces") or 0),
+        "edges": int(topology.get("edges") or 0),
+        "vertices": int(topology.get("vertices") or 0),
+        "cylinders": len(topology.get("cylinders") or []),
+    }
+
+    checks: List[Dict[str, Any]] = []
+    for key in ("faces", "edges", "vertices", "cylinders"):
+        if key not in spec:
+            continue
+        expected = int(spec[key])
+        measured = actual[key]
+        checks.append(
+            _check(
+                f"topology.{key}",
+                abs(measured - expected) <= tolerance,
+                expected,
+                measured,
+                tolerance,
+            )
+        )
+    return checks

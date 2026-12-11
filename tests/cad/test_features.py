@@ -11,6 +11,7 @@ from cadkit.features import (
     classify_cylinders,
     derive_constraints_from_report,
     derive_hole_spec,
+    derive_topology_spec,
     is_through,
     min_opposing_plane_distance,
 )
@@ -174,3 +175,75 @@ def test_slot_end_caps_are_reported_as_cylindrical_holes():
     assert spec["count"] == 2
     assert spec["diameter"] == pytest.approx(8.0, abs=1e-6)
     assert spec["through"] is True
+
+
+# ---------------------------------------------------------------------------
+# topology constraints
+# ---------------------------------------------------------------------------
+def test_topology_spec_counts_faces_edges_cylinders():
+    box = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
+    holed = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().hole(6)
+    )
+
+    assert derive_topology_spec(box) == {"faces": 6, "cylinders": 0}
+    assert derive_topology_spec(holed) == {"faces": 7, "cylinders": 1}
+    # edges are not derived: harmless modelling differences would reject valid solutions
+    assert "edges" not in derive_topology_spec(box)
+
+
+def test_topology_is_included_in_derived_constraints():
+    report = inspect_workplane(cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().hole(6))
+    constraints = derive_constraints_from_report(report)
+
+    assert constraints["topology"] == {"faces": 7, "cylinders": 1}
+
+
+def test_topology_can_be_disabled():
+    report = inspect_workplane(cq.Workplane("XY").box(10, 10, 10))
+    constraints = derive_constraints_from_report(report, include_topology=False)
+
+    assert "topology" not in constraints
+
+
+def test_equivalent_constructions_share_topology():
+    """Alternative valid routes must not be penalised."""
+    hole = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().hole(6)
+    )
+    cut = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().circle(3).cutThruAll()
+    )
+    constraints = derive_constraints_from_report(hole)
+
+    assert derive_topology_spec(hole) == derive_topology_spec(cut)
+    assert validate(cut, constraints)["passed"] is True
+
+
+def test_topology_catches_same_volume_different_shape():
+    """A tiny chamfer keeps volume/bbox within tolerance but changes the topology."""
+    reference = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
+    constraints = derive_constraints_from_report(reference)
+
+    chamfered = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).edges(">Z").chamfer(0.01)
+    )
+    result = validate(chamfered, constraints)
+
+    assert result["passed"] is False
+    assert "topology.faces" in result["failed_checks"]
+    assert "volume" not in result["failed_checks"]
+    assert "bbox_x" not in result["failed_checks"]
+
+
+def test_topology_tolerance_can_be_relaxed():
+    reference = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
+    chamfered = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).edges(">Z").chamfer(0.01)
+    )
+    spec = derive_constraints_from_report(reference)
+    spec["topology"]["tolerance"] = 4  # allow the 4 chamfer faces
+
+    result = validate(chamfered, spec)
+
+    assert result["passed"] is True, result["failed_checks"]

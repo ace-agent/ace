@@ -29,6 +29,7 @@
 | `holes` | 已实现 | 圆柱面凹凸分类（法向 vs 径向）→ 按半径分组 → 数量/直径/位置/通盲 |
 | `through_all` | 已实现 | `BRepClass3d_SolidClassifier` 在孔两端外取点，均在外才算通 |
 | `wall_thickness` | 已实现（近似） | 对向平行平面距离；只对壳类零件派生 |
+| `topology` | ✅ 已实现 | 参考几何的 `faces`/`cylinders` 计数（不派生 edges，避免误杀等价解），容差可调 |
 | `coaxial` | 未做 | 当前用位置/轴向等价检查代替 |
 | `slot_orientation` | 未做 | 槽端两圆柱位置 + 侧平面法向 |
 

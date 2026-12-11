@@ -103,7 +103,7 @@
 
 | 步骤 | 内容 | 成本 |
 |---|---|---|
-| 1 | 给 validator 加 `topology` 约束（faces/edges/cylinders），并回填到已有 36 + 120 条 | 0 API |
+| 1 | ✅ 已完成：validator 加 `topology` 约束（派生 faces + cylinders，不派生 edges），回填到 36 + 120 条 | 0 API |
 | 2 | 写 `scripts/generate_tasks.py`：模板 × 参数 × 特征组合，生成 200 条，GT 由内核测量 | 0 API |
 | 3 | 写 `scripts/filter_tasks.py`：实现 G2–G5，输出 `data/curated/*.jsonl` + 报告 | B0 筛选 200×2 ≈ 400 次 |
 | 4 | 外部 120 条过 G2–G5，保留 ~60–90 条 | 120×2 ≈ 240 次 |

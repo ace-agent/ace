@@ -20,6 +20,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 __all__ = [
     "classify_cylinders",
     "derive_hole_spec",
+    "derive_topology_spec",
     "derive_constraints_from_report",
     "body_extent_along",
     "min_opposing_plane_distance",
@@ -184,10 +185,30 @@ def derive_hole_spec(
     return {"groups": specs, "tolerance": tolerance}
 
 
+def derive_topology_spec(report: Dict[str, Any]) -> Dict[str, int]:
+    """Face and cylinder counts of the reference shape.
+
+    These are an inexpensive guard against false positives: different shapes can
+    share volume and bounding box, but they rarely share their face count.
+
+    ``edges`` is deliberately **not** derived: edge counts are far more sensitive
+    to harmless modelling differences (a chamfer adds several edges), which would
+    reject valid alternative solutions. The validator still supports an explicit
+    ``edges`` requirement when a task really needs it, and ``tolerance`` can
+    relax any of the counts.
+    """
+    topology = report.get("topology") or {}
+    return {
+        "faces": int(topology.get("faces") or 0),
+        "cylinders": len(topology.get("cylinders") or []),
+    }
+
+
 def derive_constraints_from_report(
     report: Dict[str, Any],
     *,
     include_wall_thickness: bool = False,
+    include_topology: bool = True,
     tolerance: float = 0.05,
 ) -> Dict[str, Any]:
     """Constraints that can be derived deterministically from a measured shape."""
@@ -197,6 +218,8 @@ def derive_constraints_from_report(
         constraints["holes"] = holes
         if "groups" not in holes and holes.get("through") is True:
             constraints["through_all"] = True
+    if include_topology:
+        constraints["topology"] = derive_topology_spec(report)
     if include_wall_thickness:
         thickness = min_opposing_plane_distance(report)
         if thickness is not None:
