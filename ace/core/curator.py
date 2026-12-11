@@ -29,6 +29,8 @@ class Curator:
         max_tokens: int = 4096,
         temperature: float = 0.0,
         extra_body: Optional[Dict[str, Any]] = None,
+        prompt_template: Optional[str] = None,
+        prompt_template_no_gt: Optional[str] = None,
     ):
         """
         Initialize the Curator agent.
@@ -40,6 +42,8 @@ class Curator:
             max_tokens: Maximum tokens for curation
             temperature: Sampling temperature
             extra_body: Optional provider-specific request fields
+            prompt_template: Optional override of CURATOR_PROMPT (same keyword fields)
+            prompt_template_no_gt: Optional override of CURATOR_PROMPT_NO_GT
         """
         self.api_client = api_client
         self.api_provider = api_provider
@@ -47,6 +51,8 @@ class Curator:
         self.max_tokens = max_tokens
         self.temperature = temperature
         self.extra_body = extra_body
+        self.prompt_template = prompt_template or CURATOR_PROMPT
+        self.prompt_template_no_gt = prompt_template_no_gt or CURATOR_PROMPT_NO_GT
     
     def curate(
         self,
@@ -88,7 +94,7 @@ class Curator:
         
         # Select the appropriate prompt
         if use_ground_truth:
-            prompt = CURATOR_PROMPT.format(
+            prompt = self.prompt_template.format(
                 current_step=current_step,
                 total_samples=total_samples,
                 token_budget=token_budget,
@@ -98,7 +104,7 @@ class Curator:
                 question_context=question_context
             )
         else:
-            prompt = CURATOR_PROMPT_NO_GT.format(
+            prompt = self.prompt_template_no_gt.format(
                 current_step=current_step,
                 total_samples=total_samples,
                 token_budget=token_budget,
@@ -204,7 +210,7 @@ class Curator:
         stats_str = json.dumps(playbook_stats, indent=2)
 
         if use_ground_truth:
-            prompt = CURATOR_PROMPT.format(
+            prompt = self.prompt_template.format(
                 current_step=current_step,
                 total_samples=total_samples,
                 token_budget=token_budget,
@@ -214,7 +220,7 @@ class Curator:
                 question_context=question_context,
             )
         else:
-            prompt = CURATOR_PROMPT_NO_GT.format(
+            prompt = self.prompt_template_no_gt.format(
                 current_step=current_step,
                 total_samples=total_samples,
                 token_budget=token_budget,

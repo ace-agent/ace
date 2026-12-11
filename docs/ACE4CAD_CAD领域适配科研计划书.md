@@ -471,7 +471,7 @@ CAD task
 实测效果：一次真实的槽切除失败被正确诊断为「切刀只覆盖下半部分 → 盲槽而非贯穿槽」，并产出可迁移教训；2 次反思、26 observation、6 lesson、0 丢弃。
 ⚠️ 仍未解决：反思与 Curator 仍会写入任务特异常数（如 `23640.0`），需 Phase 5 的 applicability 与参数化机制压制。
 
-### Phase 5：CAD Playbook 与 Curator（约 2–3 天）⏳ 下一步
+### Phase 5：CAD Playbook 与 Curator（约 2–3 天）✅ 已完成（2026-12-11）
 
 **目标**：增加 CAD 知识类别和可靠性元数据，同时保留 ACE Delta Update。
 
@@ -486,13 +486,18 @@ CAD task
 
 详细方案见 `docs/PHASE5_PLAN.md`：9 个 `CAD_*` 分节（`cdr/cmr/cfs/css/cfp/crs/ckk/cvr/ccm`，满足 slug ≥3 字母）、sidecar `playbook_meta.jsonl`（applicability / evidence / status / parametric）、参数化检测、确定性去重与淘汰、`CadCurator` 包装。
 
-### Phase 6：端到端闭环 Demo（约 1–2 天）
+✅ 已交付（2026-12-11）：`eval/cad/{playbook.py,curator.py,prompts/cad_curator.py}` + `configs/playbooks/cad_seed_initial.txt`；`pytest tests/cad` → 178 passed。实测：5 条经验全部落入 `CAD_*` 分节、`non_parametric_rate=0.0`、`evidence_coverage_rate=1.0`、sidecar 与 Playbook 行零漂移；`cfs-00001 helpful=1` 证明 CAD 分节 id 能被 Generator/Reflector 端到端识别。
+⚠️ 仍需对照实验验证：Phase 4 的「常数泄漏」被压制是 prompt + sidecar 的共同效果，不能单独宣称是几何证据的贡献（Phase 7 的消融负责区分）。
+
+### Phase 6：端到端闭环 Demo（约 1–2 天）⏳ 下一步
 
 **目标**：完成执行—验证—反思—更新—再执行。
 
 示例任务：创建 60×40×10 的矩形主体，对四条竖直边做半径 3 的圆角，并在指定位置开孔。第一次执行后收集报告；Reflector 总结策略/失败原因；Curator 生成 Delta；再执行尺寸或位置不同的相似任务，观察 Playbook 是否帮助迁移。
 
 交付：CLI 或简单 Web Demo、日志、Playbook 更新前后 diff、测试记录和演示材料。
+
+详细方案见 `docs/PHASE6_PLAN.md`：`scripts/demo_closed_loop.py`（before/after playbook diff + 同一批 test 任务对比）、B0–B4 三开关（`--feedback-mode` / `--playbook-mode` / `--no-reflection`）、`eval/cad/metrics.py`（9 项指标）、数据集扩到 30 条（按任务族划分以便迁移实验）。
 
 ---
 
@@ -694,7 +699,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
   - 旧名 `deepseek-chat` / `deepseek-reasoner` 是 V3.x 时代的别名，**已下线**，不能再用于论文实验。
   - 这两个模型**默认开启思考模式**，可用 `extra_body={"thinking": {"type": "enabled/disabled"}}` 或 `reasoning_effort: low/high/max` 控制；`llm.timed_llm_call` 目前不透传 `extra_body`，Phase 3 需补一个可选参数并写入 `run_config.json`，否则实验无法声明思考设置。
 - **当前唯一阻塞项**：~~尚未提供 `DEEPSEEK_API_KEY`~~ 已解决（2026-12-10 填入并实测）。现在 Phase 3+ 的 LLM 环节可以执行；Phase 0 的「官方示例跑通」待跑（`eval/finance/run.py` 的 `--api_provider` 选项里还没有 `deepseek`，属于一行改动）。
-- **进度**：Phase 0–4 已完成（`pytest tests/cad` → 151 passed；真实 API 跑通 `eval_only` 与两轮 `offline`，含几何证据驱动的反思）；下一步 Phase 5（CAD Playbook，方案见 `docs/PHASE5_PLAN.md`）。详见 `docs/PROGRESS.md`。
+- **进度**：Phase 0–5 已完成（`pytest tests/cad` → 178 passed；真实 API 跑通 `eval_only` 与三轮 `offline`，最后一轮产出 5 条全参数化、证据覆盖 100% 的 CAD 经验）；下一步 Phase 6（闭环 Demo + 基线骨架，方案见 `docs/PHASE6_PLAN.md`）。详见 `docs/PROGRESS.md`。
 - **实验用模型配置固定**：`configs/llm/deepseek_flash_high.json` → 三角色统一 `deepseek-flash`、`thinking=enabled`、`reasoning_effort=high`、`temperature=0.0`、`max_tokens=8192`。四个关键值必须同时出现在 `run_config.json` 里，否则实验不可复现。
 
 ### 14.2 必须记住的集成约束
@@ -715,6 +720,8 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | 12 | 纯文本反思会把训练任务的具体常数写进 Playbook（实测：24000、25132.741229） | Phase 4/6 用「任务特异常数比例」量化；Phase 5 用 applicability 约束 |
 | 13 | Windows 下用 PowerShell 写出的 JSON 可能带 UTF-8 BOM，`json.loads` 会直接失败 | 任务/配置/报告的读取统一用 `utf-8-sig` |
 | 14 | 几何证据只能通过 `environment_feedback` 进入 Reflector；该字符串被 4 处写死 | 已由 `utils.build_environment_feedback` 钩子接管，官方措辞逐字回退 |
+| 15 | `apply_curator_operations` 按**分节**追加 bullet，新 bullet 的文本顺序 ≠ Curator operations 顺序 | 新条目与 operation 的配对必须按 content 匹配，不能按索引 `zip` |
+| 16 | 短文本的 token-Jaccard 对一词之差很敏感（6 token 时约 0.71） | 去重阈值 0.85 只适合较长规则；短条目退化为「归一化后完全相等」 |
 
 ### 14.3 文档索引
 
@@ -727,6 +734,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | `docs/PHASE3_PLAN.md` | Phase 3（接入 Generator）的文件级实施方案 |
 | `docs/PHASE4_PLAN.md` | Phase 4（几何证据驱动 Reflector）的文件级实施方案 |
 | `docs/PHASE5_PLAN.md` | Phase 5（CAD Playbook 与 Curator）的文件级实施方案 |
+| `docs/PHASE6_PLAN.md` | Phase 6（端到端闭环 + 对照基线骨架）的文件级实施方案 |
 | `docs/PROGRESS.md` | 每阶段进度、关键发现、待确认事项 |
 | `configs/llm/deepseek_flash_high.json` | 三角色 LLM 配置（模型/温度/思考模式/max_tokens） |
 | `examples/cad/` | 4 个示例任务 + 4 个参考程序 + 无 LLM 端到端演示 |

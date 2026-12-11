@@ -35,18 +35,22 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
+from .curator import CadCurator, make_store
 from .data_processor import DataProcessor, load_data
+from .playbook import CAD_SECTIONS
+from .prompts.cad_curator import CAD_CURATOR_PROMPT, CAD_CURATOR_PROMPT_NO_GT
 from .prompts.cad_generator import CAD_GENERATOR_PROMPT
 from .prompts.cad_reflector import CAD_REFLECTOR_PROMPT, CAD_REFLECTOR_PROMPT_NO_GT
 from .reflection import CadReflector
 
 from ace import ACE, ACEBatch
-from ace.core import Curator, Generator
+from ace.core import Generator
 from utils import initialize_clients
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROFILE = REPO_ROOT / "configs" / "llm" / "deepseek_flash_high.json"
 DEFAULT_DATA_CONFIG = REPO_ROOT / "eval" / "cad" / "data" / "cad_config.json"
+DEFAULT_PLAYBOOK = REPO_ROOT / "configs" / "playbooks" / "cad_seed_initial.txt"
 
 
 def parse_args():
@@ -196,10 +200,20 @@ def main():
         verify_roundtrip=not args.no_roundtrip,
     )
 
-    initial_playbook = load_initial_playbook(args.initial_playbook_path)
-    print("Initial playbook:", args.initial_playbook_path if initial_playbook else "(empty)")
+    playbook_path = args.initial_playbook_path or str(DEFAULT_PLAYBOOK)
+    initial_playbook = load_initial_playbook(playbook_path)
+    print("Initial playbook:", playbook_path if initial_playbook else "(empty)")
+    if initial_playbook:
+        missing = [name for name in CAD_SECTIONS if f"## {name}" not in initial_playbook]
+        if missing:
+            print(f"  WARNING: playbook is missing {len(missing)} CAD section(s): {missing}")
+            print(f"  New bullets for those sections will fall back to OTHERS. "
+                  f"Template: {DEFAULT_PLAYBOOK}")
 
-    # Custom agents: CAD prompt for the Generator, shared prompts elsewhere.
+    # Playbook sidecar (applicability / evidence / status) lives next to results.
+    store = make_store(args.save_path)
+
+    # Custom agents: CAD prompts for all three roles, stock ACE otherwise.
     # Clients are constructed here because injected agents need them; ACE builds
     # the same clients internally for its own defaults (no network calls).
     gen_client, ref_client, cur_client = initialize_clients(api_provider)
@@ -215,8 +229,11 @@ def main():
         prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
         temperature=temperature, extra_body=extra_body,
     )
-    curator = Curator(
+    curator = CadCurator(
         cur_client, api_provider, curator_model, max_tokens,
+        store=store,
+        prompt_template=CAD_CURATOR_PROMPT,
+        prompt_template_no_gt=CAD_CURATOR_PROMPT_NO_GT,
         temperature=temperature, extra_body=extra_body,
     )
 
@@ -249,7 +266,9 @@ def main():
         "no_ground_truth": args.no_ground_truth,
         "save_dir": args.save_path,
         "test_workers": args.test_workers,
-        "initial_playbook_path": args.initial_playbook_path,
+        "initial_playbook_path": playbook_path,
+        "cad_playbook_meta": str(store.meta_path),
+        "cad_playbook_audit": str(store.audit_path),
         "api_provider": api_provider,
         "batch_size": args.batch_size,
         # Reproducibility: the exact generation settings of this run
@@ -280,6 +299,15 @@ def main():
         print(f"Summary written to {summary_path}")
         print("\nReflection stats (geometry-grounded validation):")
         print(json.dumps(reflector.reflection_stats(), ensure_ascii=False, indent=2))
+
+        quality = curator.quality_report(ace_system.playbook)
+        quality_path = Path(args.save_path) / "playbook_quality.json"
+        quality_path.write_text(
+            json.dumps(quality, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+        print("\nPlaybook quality (sidecar-tracked):")
+        print(json.dumps(quality, ensure_ascii=False, indent=2))
+        print(f"Quality written to {quality_path}")
 
     return results
 

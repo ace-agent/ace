@@ -230,9 +230,58 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 5 — CAD Playbook 与 Curator ⏳ 下一步
+## Phase 5 — CAD Playbook 与 Curator ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE5_PLAN.md`：9 个 `CAD_*` 分节 + sidecar 元数据（applicability/evidence/status）、参数化检测、确定性去重与淘汰、`CadCurator` 包装。
+### 交付物
+
+| 文件 | 作用 |
+|---|---|
+| `configs/playbooks/cad_seed_initial.txt` | 9 个 `CAD_*` 分节的空模板（slug `cdr/cmr/cfs/css/cfp/crs/ckk/cvr/ccm`，均 ≥3 字母） |
+| `eval/cad/playbook.py` | 分节/slug 表、参数化检测、token-Jaccard 去重、sidecar 读写、晋升/淘汰/剪枝、质量报告 |
+| `eval/cad/prompts/cad_curator.py` | CAD Curator prompt（9 个白名单分节 + `meta{type,applicability,evidence_refs,confidence}`） |
+| `eval/cad/curator.py` | `CadCurator` 包装：官方 `curate()` 之后做 sidecar 写入与确定性清理，失败即回退 |
+| `ace/core/curator.py` | 新增 `prompt_template` / `prompt_template_no_gt`（与 Generator/Reflector 一致的注入方式） |
+| `eval/cad/run.py` | 默认加载 CAD 模板、注入 `CadCurator`、输出 `playbook_quality.json`（含 sidecar 路径） |
+| `tests/cad/test_playbook.py`、`test_cad_curator.py` | 新增 27 个测试 |
+
+### 测试与实跑
+
+| 项目 | 结果 |
+|---|---|
+| `pytest tests/cad` | **178 passed in 61.71s** |
+| offline（2 条硬任务） | 8 次执行全部成功；2 次反思、18 observation、5 lesson、0 丢弃 |
+| Playbook | 5 条经验，分布 `CAD_FEATURE_STRATEGIES` 1 / `CAD_KERNEL_KNOWLEDGE` 1 / `CAD_VALIDATION_RULES` 3 |
+| 参数化 | `non_parametric_rate = 0.0`（Phase 4 同场景曾写入 `23640.0` 等常数） |
+| 证据 | `evidence_coverage_rate = 1.0`，每条带 `task_ids` + `evidence.refs` |
+| 完整性 | `orphan_meta_ids = []`、`untracked_bullet_ids = []` |
+| Helpful/Harmful 端到端 | `cfs-00001 helpful=1` → 证明 `CAD_*` slug 能被 Generator 正则抽取并被 Reflector 打标 |
+
+### 产出经验样例（可直接进论文）
+
+- `cfs-00001`：贯穿特征要把切刀双向拉伸并超出实体两端，避免共面布尔；执行后校验单实体与面数。
+- `ckk-00005`：圆角面与孔壁的圆柱轴可能符号相反，应按半径与轴向绝对值（平行性）分类，不能把符号当镜像证据。
+- `cvr-00002`：由「基体体积 − 目标体积」反推切除截面公式（矩形 `w*L` / 长圆 `w*(L−w)+π(w/2)²`），再用拓扑确认。
+- `cvr-00003`：圆柱面数量 = 圆角边数 + 通孔数；偏多说明布尔留下碎片面，偏少说明特征被吞。
+- `cvr-00004`：含圆角与孔的板件用符号式 `V = XYZ − n_f·r_f²(1−π/4)·Z − n_h·π·r_h²·Z`，可按项定位是哪类特征出错。
+
+### 本阶段修掉的缺陷
+
+| # | 缺陷 | 影响 | 修复 |
+|---|---|---|---|
+| 1 | Curator 产出的 bullet 顺序按**分节分组**，与 operation 顺序不一致 | 用 `zip` 配对会把 meta 挂到错误的 bullet 上（实测把验证规则的 meta 挂到了失败模式上） | 改为按 content 精确匹配 → token 集合匹配 → 无匹配则标 `untracked` 并记入 `skipped` |
+| 2 | 短文本 Jaccard 对一词之差过于敏感（6 token 时 0.71 < 0.85） | 真实重复可能漏判 | 保留阈值，但文档与测试按较长规则验证；短条目退化为「归一化后完全相等」 |
+
+### 变更文件
+
+- 新增：`eval/cad/{playbook.py,curator.py,prompts/cad_curator.py}`、`configs/playbooks/cad_seed_initial.txt`、`tests/cad/{test_playbook,test_cad_curator}.py`
+- 修改：`ace/core/curator.py`、`eval/cad/run.py`
+- 文档：`docs/PHASE6_PLAN.md`
+
+---
+
+## Phase 6 — 端到端闭环 + 对照基线骨架 ⏳ 下一步
+
+详细方案见 `docs/PHASE6_PLAN.md`：`demo_closed_loop.py`（before/after playbook diff）、B0–B4 三开关实现（`--feedback-mode` / `--playbook-mode` / `--no-reflection`）、`eval/cad/metrics.py`、数据集扩到 30 条。
 
 ---
 
@@ -240,4 +289,4 @@ Reflector 输出（节选）：
 
 1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置，`extra_body` 实测到达 API。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **实验规模**（Phase 6 前必须定）：种子集扩到多少条、每任务重复次数、B0–B4 的 token 预算上限。目前 12 条种子任务只够冒烟。
+3. **实验预算**（Phase 7 前）：B0–B4 × 30 任务 × 3 次 ≈ 数百次调用；需要确认可接受的 token 预算与是否分批跑。
