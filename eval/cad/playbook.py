@@ -214,6 +214,8 @@ class PlaybookStore:
         dedup_threshold: float = DEFAULT_DEDUP_THRESHOLD,
         min_task_ids_for_stable: int = DEFAULT_MIN_TASK_IDS_FOR_STABLE,
         retirement_margin: int = DEFAULT_RETIREMENT_MARGIN,
+        ablate_applicability: bool = False,
+        ablate_curation_passes: bool = False,
     ):
         self.meta_path = Path(meta_path)
         self.audit_path = Path(audit_path) if audit_path is not None else None
@@ -221,6 +223,9 @@ class PlaybookStore:
         self.dedup_threshold = dedup_threshold
         self.min_task_ids_for_stable = min_task_ids_for_stable
         self.retirement_margin = retirement_margin
+        # Ablation switches (Phase 7B): keep storage, disable one mechanism.
+        self.ablate_applicability = ablate_applicability
+        self.ablate_curation_passes = ablate_curation_passes
 
     # -- sidecar I/O --------------------------------------------------------
     def load_meta(self) -> Dict[str, Dict[str, Any]]:
@@ -315,7 +320,9 @@ class PlaybookStore:
                 for item in list(parse_entries(playbook_before)) + accepted
                 if item["section"] == section
             ]
-            duplicate_of = self._find_duplicate(content, existing)
+            duplicate_of = (
+                None if self.ablate_curation_passes else self._find_duplicate(content, existing)
+            )
 
             if duplicate_of is not None:
                 self._merge_evidence(
@@ -355,6 +362,8 @@ class PlaybookStore:
                 "created_step": step,
                 "version": 1,
             }
+            if self.ablate_applicability:
+                record["applicability"] = {}
             meta[entry["id"]] = record
             accepted.append(entry)
             summary["added"].append(entry["id"])
@@ -371,9 +380,10 @@ class PlaybookStore:
         if drop_ids:
             text, _ = remove_entries(text, drop_ids)
 
-        text = self._promote(text, meta, summary, step)
-        text = self._retire(text, meta, summary, step)
-        text = self._prune(text, meta, summary, step)
+        if not self.ablate_curation_passes:
+            text = self._promote(text, meta, summary, step)
+            text = self._retire(text, meta, summary, step)
+            text = self._prune(text, meta, summary, step)
 
         self.save_meta(meta)
         return text, summary

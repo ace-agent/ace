@@ -363,3 +363,64 @@ def test_no_operations_is_a_noop(store):
     assert text == before
     assert summary["added"] == []
     assert store.load_meta() == {}
+
+
+# ---------------------------------------------------------------------------
+# ablations (Phase 7B)
+# ---------------------------------------------------------------------------
+def test_ablate_applicability_stores_empty_applicability(cad_workdir):
+    store = PlaybookStore(
+        meta_path=cad_workdir / "meta.jsonl",
+        ablate_applicability=True,
+    )
+    after = _playbook(
+        ("CAD_FEATURE_STRATEGIES", _bullet("cfs-00001", "Extrude cutters symmetrically")),
+        sections=tuple(CAD_SECTIONS),
+    )
+    store.apply_curator_output(
+        playbook_before=initial_playbook_text(),
+        playbook_after=after,
+        operations=[_add_operation("Extrude cutters symmetrically")],
+        task_context=json.dumps({"task_id": "t1"}),
+        step=1,
+    )
+
+    record = store.load_meta()["cfs-00001"]
+    assert record["applicability"] == {}
+    assert record["type"] == "feature_strategy"  # everything else is still stored
+
+
+def test_ablate_curation_passes_keeps_duplicates_and_skips_promotion(cad_workdir):
+    store = PlaybookStore(
+        meta_path=cad_workdir / "meta.jsonl",
+        ablate_curation_passes=True,
+    )
+    content = "Extrude cutters symmetrically for through features"
+    first = _playbook(
+        ("CAD_FEATURE_STRATEGIES", _bullet("cfs-00001", content)), sections=tuple(CAD_SECTIONS)
+    )
+    text, _ = store.apply_curator_output(
+        playbook_before=initial_playbook_text(),
+        playbook_after=first,
+        operations=[_add_operation(content)],
+        task_context=json.dumps({"task_id": "task-A"}),
+        step=1,
+    )
+
+    second = text.replace(
+        "## CAD_FEATURE_STRATEGIES\n",
+        f"## CAD_FEATURE_STRATEGIES\n\n{_bullet('cfs-00002', content)}",
+    )
+    final_text, summary = store.apply_curator_output(
+        playbook_before=text,
+        playbook_after=second,
+        operations=[_add_operation(content)],
+        task_context=json.dumps({"task_id": "task-B"}),
+        step=2,
+    )
+
+    assert "cfs-00002" in final_text          # no dedup
+    assert summary["deduped"] == []
+    meta = store.load_meta()
+    assert meta["cfs-00001"]["status"] == "candidate"   # no promotion
+    assert meta["cfs-00002"]["status"] == "candidate"

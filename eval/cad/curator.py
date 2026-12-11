@@ -116,10 +116,15 @@ class CadCurator(Curator):
         return report
 
 
-def make_store(base_dir: Any) -> PlaybookStore:
-    """Create the store used by a run (sidecar + audit next to the results)."""
+def make_store(base_dir: Any, **kwargs: Any) -> PlaybookStore:
+    """Create the store used by a run (sidecar + audit next to the results).
+
+    Extra keyword arguments are forwarded to ``PlaybookStore`` (used by the
+    ablation switches).
+    """
     base = Path(base_dir)
     return PlaybookStore(
         meta_path=base / "playbook_meta.jsonl",
         audit_path=base / "playbook_audit.jsonl",
+        **kwargs,
     )

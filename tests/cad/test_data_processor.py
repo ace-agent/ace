@@ -206,3 +206,27 @@ def test_evidence_brief_reports_kernel_failure(processor):
     assert brief["execution"]["failure_type"] == "kernel_operation_failed"
     assert brief["execution"]["exception_type"] == "StdFail_NotDone"
     assert "execution.exception_message" in brief["evidence_refs"]
+
+
+def test_execution_grading_mode_ignores_geometry(cad_workdir):
+    """Ablation A4: a program that runs counts as correct even if geometry is wrong."""
+    from eval.cad.data_processor import DataProcessor
+
+    sample = _sample()
+    processor = DataProcessor(
+        task_name="cad_test",
+        run_root=str(cad_workdir / "runs_exec"),
+        grading_mode="execution",
+    )
+
+    assert processor.answer_is_correct(BOX_WRONG, sample["target"]) is True
+    # the geometry evidence is still produced, it just does not decide the verdict
+    evidence = processor.evidence_for(BOX_WRONG, sample["target"])
+    assert evidence["constraints"]["passed"] is False
+
+
+def test_unknown_grading_mode_is_rejected(cad_workdir):
+    from eval.cad.data_processor import DataProcessor
+
+    with pytest.raises(ValueError):
+        DataProcessor(task_name="x", run_root=str(cad_workdir), grading_mode="bogus")

@@ -66,6 +66,7 @@ class DataProcessor:
         timeout_s: float = 120.0,
         verify_roundtrip: bool = True,
         feedback_mode: str = "evidence",
+        grading_mode: str = "constraints",
     ):
         """
         Args:
@@ -75,14 +76,21 @@ class DataProcessor:
             verify_roundtrip: check STEP export/re-import consistency per run.
             feedback_mode: ``evidence`` sends the geometry brief to the Reflector
                 (B4); ``text`` sends the official ACE sentence instead (B3).
+            grading_mode: ``constraints`` grades geometry (default);
+                ``execution`` only requires the program to run (ablation A4).
         """
         if feedback_mode not in ("evidence", "text"):
             raise ValueError(f"feedback_mode must be 'evidence' or 'text', got {feedback_mode!r}")
+        if grading_mode not in ("constraints", "execution"):
+            raise ValueError(
+                f"grading_mode must be 'constraints' or 'execution', got {grading_mode!r}"
+            )
         self.task_name = task_name
         self.run_root = Path(run_root)
         self.timeout_s = timeout_s
         self.verify_roundtrip = verify_roundtrip
         self.feedback_mode = feedback_mode
+        self.grading_mode = grading_mode
 
         self._lock = threading.Lock()
         self._results: Dict[str, Dict[str, Any]] = {}
@@ -161,6 +169,9 @@ class DataProcessor:
             print(f"CAD grading error: {self._errors[key]}")
             return False
 
+        if self.grading_mode == "execution":
+            # Ablation A4: geometry checks only produce evidence, not the verdict.
+            return result["status"] == "success"
         return result["status"] == "success" and result["constraints"]["passed"] is True
 
     def evaluate_accuracy(self, out: List[str], target: List[str]) -> float:

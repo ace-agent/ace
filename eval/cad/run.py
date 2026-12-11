@@ -137,6 +137,14 @@ def parse_args():
                         help="Skip Reflector and Curator entirely (B0/B1/B2)")
     parser.add_argument("--retrieved-playbook", type=str, default=None,
                         help="Playbook used by --playbook-mode retrieved")
+    parser.add_argument("--grading-mode", type=str, default="constraints",
+                        choices=["constraints", "execution"],
+                        help="constraints=grade geometry (default); execution=only require a "
+                             "successful run (ablation A4)")
+    parser.add_argument("--ablate-applicability", action="store_true",
+                        help="Ablation A2: do not store applicability metadata")
+    parser.add_argument("--ablate-curation-passes", action="store_true",
+                        help="Ablation A3: disable dedup / promotion / retirement / pruning")
 
     # Prompt / output configuration
     parser.add_argument("--json_mode", action=argparse.BooleanOptionalAction, default=True,
@@ -170,6 +178,7 @@ def preprocess_data(
     timeout_s,
     verify_roundtrip,
     feedback_mode="evidence",
+    grading_mode="constraints",
 ):
     """Load CAD tasks and wrap them in a DataProcessor."""
     config_path = Path(data_config)
@@ -186,6 +195,7 @@ def preprocess_data(
         timeout_s=timeout_s,
         verify_roundtrip=verify_roundtrip,
         feedback_mode=feedback_mode,
+        grading_mode=grading_mode,
     )
 
     def _resolve(path_str):
@@ -252,6 +262,7 @@ def main():
         timeout_s=args.timeout_s,
         verify_roundtrip=not args.no_roundtrip,
         feedback_mode=args.feedback_mode,
+        grading_mode=args.grading_mode,
     )
 
     playbook_path = resolve_initial_playbook(
@@ -269,7 +280,11 @@ def main():
                   f"Template: {DEFAULT_PLAYBOOK}")
 
     # Playbook sidecar (applicability / evidence / status) lives next to results.
-    store = make_store(args.save_path)
+    store = make_store(
+        args.save_path,
+        ablate_applicability=args.ablate_applicability,
+        ablate_curation_passes=args.ablate_curation_passes,
+    )
 
     # Custom agents: CAD prompts for all three roles, stock ACE otherwise.
     # Clients are constructed here because injected agents need them; ACE builds
@@ -336,7 +351,10 @@ def main():
         "initial_playbook_path": playbook_path,
         "playbook_mode": args.playbook_mode,
         "feedback_mode": args.feedback_mode,
+        "grading_mode": args.grading_mode,
         "reflection_enabled": not args.no_reflection,
+        "ablate_applicability": args.ablate_applicability,
+        "ablate_curation_passes": args.ablate_curation_passes,
         "cad_playbook_meta": str(store.meta_path),
         "cad_playbook_audit": str(store.audit_path),
         "api_provider": api_provider,

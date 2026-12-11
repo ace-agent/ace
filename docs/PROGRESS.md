@@ -464,18 +464,66 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 7B-2 — 重跑筛选 + 生成器 + 实验矩阵 ⏳ 下一步
+## Phase 7B-2 — 生成器 + 实验矩阵 + 消融开关 ✅ 代码完成（筛选运行中）（2026-12-11）
 
-1. **重跑筛选（32k）**：外部集先用 `expected_solid_count == 1` 过滤（102 条），用 `--max-tokens 32768 --attempts 2` 跑 G4/G4b；预计保留 30–50 条；
-2. **`scripts/generate_tasks.py`**：程序化生成 ~200 条（模板 × 参数 × 特征组合），指令三档（terse/standard/verbose），GT 由内核计算；
-3. **`scripts/run_experiment.py`** + `--grading-mode execution`（A4）+ 两个消融开关；
-4. **预实验**：5 组 × 40 条 × 2 次。
+### 交付物
+
+| 文件 | 内容 |
+|---|---|
+| `scripts/generate_tasks.py` | 9 个族（box/cylinder/holes/pocket/slot/boss/fillet/chamfer/cylinder_hole）× 参数采样 × 3 种指令风格（terse/standard/verbose）；参考程序由模板生成、GT 由内核测量、约束派生；确定性 seed |
+| `scripts/run_experiment.py` | B0–B4 + A2/A3/A4 矩阵；每组只由 CLI 开关区分；`--resume`、`--dry-run`、`--limit`；聚合 mean±std 并生成 `RESULTS.md` |
+| `eval/cad/data_processor.py` | `grading_mode`：`constraints`（默认）/ `execution`（消融 A4：只看执行成功） |
+| `eval/cad/playbook.py` | `ablate_applicability`（A2：applicability 置空）、`ablate_curation_passes`（A3：关掉去重/晋升/淘汰/剪枝） |
+| `eval/cad/run.py` | `--grading-mode`、`--ablate-applicability`、`--ablate-curation-passes`，全部写入 `run_config.json` |
+| `tests/cad/{test_generate_tasks,test_run_experiment}.py` + 追加用例 | 新增 21 个测试 |
+
+### 生成器质量（200 条）
+
+| 指标 | 结果 |
+|---|---|
+| 任务数 | 200（train 140 / val 30 / test 30） |
+| 族分布 | 9 族，每族 21–23 条 |
+| 文本-约束覆盖率（G2） | 均值 **0.998**，200 条中 199 条为 1.0（1 条 boss 的 standard 风格未写总高） |
+| 约束 | 全部由参考几何派生：solid/bbox/volume/holes/through/topology |
+| 退化参数防护 | fillet 半径恒 < min(L,W)/2，孔位留边距，chamfer < T/2（有测试） |
+
+### 实验矩阵设计
+
+| 组 | playbook | feedback | reflection | 额外 |
+|---|---|---|---|---|
+| B0 | none | evidence | off | – |
+| B1 | static | evidence | off | – |
+| B2 | retrieved | evidence | off | – |
+| B3 | evolved | text | on | – |
+| B4 | evolved | evidence | on | – |
+| A2 | evolved | evidence | on | 不存 applicability |
+| A3 | evolved | evidence | on | 关闭去重/晋升/淘汰 |
+| A4 | evolved | evidence | on | 只用执行状态判分 |
+
+### 预算决策（本轮实测）
+
+32k 预算下，单次"撞上限"调用要 **~150 s**（如 1174 prompt → 32768 completion）。按 1/3 撞上限估算，外部 109 条 × 2 次需要 **~3.5 小时**，不划算。因此改为：
+
+- **生成集**：指令短、程序短，用 8k 预算筛选 200 条 × 2 次（后台运行中）；
+- **外部集**：先筛出 87 条"单实体 + 指令 ≤700 字符"的廉价子集，留作**外部有效性探针**（小规模、单独报告），不参与主实验。
+
+### 测试
+
+`pytest tests/cad` → **253 passed in 81.19s**。
+
+---
+
+## Phase 7B-3 — 预实验 ⏳ 下一步
+
+1. 等生成集筛选完成：保留 B0 通过率 ∈ (0,1) 的任务作为主测试集（预计 20–50 条）；
+2. 用 87 条外部廉价子集跑一次 B0（8k），得到"外部有效性"基线；
+3. 预实验：B0 vs B4 × 20–30 条 × 2 次（约 150–200 次调用），看效应量；
+4. 若效应 ≥10 个百分点，再跑全量 B0–B4 + A2–A4。
 
 ---
 
 ## 待确认事项
 
-1. ~~DeepSeek API key / 模型与思考模式~~：已配置并生效；**外部长任务需 32k 预算**（新 profile）。
-2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
-4. **预算**：32k 预算下外部任务单次调用可长达 1–2 分钟，重跑筛选（102 条 × 2）预计 1–2 小时，建议分批/后台执行。
+1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
+2. **上游同步**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
+3. **预算**：生成集筛选 400 次调用（进行中）；预实验 ~200 次；全量矩阵 ~800–1200 次。
