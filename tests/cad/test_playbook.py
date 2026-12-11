@@ -343,8 +343,10 @@ def test_quality_report_joins_playbook_and_meta(store):
     assert report["by_section"]["CAD_FEATURE_STRATEGIES"] == 1
     assert report["by_status"]["candidate"] == 2
     assert report["by_status"]["untracked"] == 1
+    assert report["tracked_entries"] == 2
     assert report["parametric_entries"] == 1
-    assert report["non_parametric_rate"] == pytest.approx(2 / 3)
+    # rate over tracked entries only: 1 of 2 tracked rules is non-parametric
+    assert report["non_parametric_rate"] == pytest.approx(0.5)
     assert report["untracked_bullet_ids"] == ["cfp-00003"]
 
 

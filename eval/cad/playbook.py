@@ -556,6 +556,7 @@ class PlaybookStore:
         by_status: Dict[str, int] = {}
         by_type: Dict[str, int] = {}
         parametric = 0
+        tracked = 0
         evidence_covered = 0
         confidences: List[float] = []
 
@@ -566,6 +567,8 @@ class PlaybookStore:
             by_status[status] = by_status.get(status, 0) + 1
             entry_type = record.get("type", "untracked")
             by_type[entry_type] = by_type.get(entry_type, 0) + 1
+            if record:
+                tracked += 1
             if record.get("parametric") is True:
                 parametric += 1
             if record.get("evidence", {}).get("task_ids"):
@@ -576,11 +579,14 @@ class PlaybookStore:
         total = len(entries)
         return {
             "entries_total": total,
+            "tracked_entries": tracked,
             "by_section": by_section,
             "by_status": by_status,
             "by_type": by_type,
             "parametric_entries": parametric,
-            "non_parametric_rate": (1 - parametric / total) if total else 0.0,
+            # Rate is computed over *tracked* entries: untracked bullets (e.g. a
+            # static baseline playbook) are not measured claims.
+            "non_parametric_rate": ((tracked - parametric) / tracked) if tracked else 0.0,
             "evidence_covered": evidence_covered,
             "evidence_coverage_rate": (evidence_covered / total) if total else 0.0,
             "avg_confidence": (sum(confidences) / len(confidences)) if confidences else 0.0,

@@ -489,7 +489,7 @@ CAD task
 ✅ 已交付（2026-12-11）：`eval/cad/{playbook.py,curator.py,prompts/cad_curator.py}` + `configs/playbooks/cad_seed_initial.txt`；`pytest tests/cad` → 178 passed。实测：5 条经验全部落入 `CAD_*` 分节、`non_parametric_rate=0.0`、`evidence_coverage_rate=1.0`、sidecar 与 Playbook 行零漂移；`cfs-00001 helpful=1` 证明 CAD 分节 id 能被 Generator/Reflector 端到端识别。
 ⚠️ 仍需对照实验验证：Phase 4 的「常数泄漏」被压制是 prompt + sidecar 的共同效果，不能单独宣称是几何证据的贡献（Phase 7 的消融负责区分）。
 
-### Phase 6：端到端闭环 Demo（约 1–2 天）⏳ 下一步
+### Phase 6：端到端闭环 Demo（约 1–2 天）✅ 已完成（2026-12-11）
 
 **目标**：完成执行—验证—反思—更新—再执行。
 
@@ -498,6 +498,11 @@ CAD task
 交付：CLI 或简单 Web Demo、日志、Playbook 更新前后 diff、测试记录和演示材料。
 
 详细方案见 `docs/PHASE6_PLAN.md`：`scripts/demo_closed_loop.py`（before/after playbook diff + 同一批 test 任务对比）、B0–B4 三开关（`--feedback-mode` / `--playbook-mode` / `--no-reflection`）、`eval/cad/metrics.py`（9 项指标）、数据集扩到 30 条（按任务族划分以便迁移实验）。
+
+✅ 已交付（2026-12-11）：闭环 demo 跑通（adapt 产出 6 条经验，v0/v1 各 2 次执行，生成 `playbook_diff.md`）、`eval/cad/metrics.py`（12 项指标可离线重算）、`eval/cad/baselines.py`（NoOp 三角色）、三个基线开关、B1/B2 的固定规则与只读快照、数据集 30 条（15/7/8）。
+⚠️ 重要负结果：两条测试任务在 **空 playbook** 下就已 100%，说明当前测试集对模型**饱和**，无法测出迁移收益。Phase 7 必须先做 B0 摸底并替换/补充饱和任务，否则实验没有区分度。
+
+### Phase 7：对照实验与消融（约 3–5 天）⏳ 下一步
 
 ---
 
@@ -699,7 +704,8 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
   - 旧名 `deepseek-chat` / `deepseek-reasoner` 是 V3.x 时代的别名，**已下线**，不能再用于论文实验。
   - 这两个模型**默认开启思考模式**，可用 `extra_body={"thinking": {"type": "enabled/disabled"}}` 或 `reasoning_effort: low/high/max` 控制；`llm.timed_llm_call` 目前不透传 `extra_body`，Phase 3 需补一个可选参数并写入 `run_config.json`，否则实验无法声明思考设置。
 - **当前唯一阻塞项**：~~尚未提供 `DEEPSEEK_API_KEY`~~ 已解决（2026-12-10 填入并实测）。现在 Phase 3+ 的 LLM 环节可以执行；Phase 0 的「官方示例跑通」待跑（`eval/finance/run.py` 的 `--api_provider` 选项里还没有 `deepseek`，属于一行改动）。
-- **进度**：Phase 0–5 已完成（`pytest tests/cad` → 178 passed；真实 API 跑通 `eval_only` 与三轮 `offline`，最后一轮产出 5 条全参数化、证据覆盖 100% 的 CAD 经验）；下一步 Phase 6（闭环 Demo + 基线骨架，方案见 `docs/PHASE6_PLAN.md`）。详见 `docs/PROGRESS.md`。
+- **进度**：Phase 0–6 已完成（`pytest tests/cad` → 197 passed；数据集 30 条；闭环 demo 跑通；B0–B4 开关就绪）；下一步 Phase 7（对照实验与消融，方案见 `docs/PHASE7_PLAN.md`）。详见 `docs/PROGRESS.md`。
+- **已知瓶颈**：两条测试任务在空 playbook 下已 100%，测试集饱和 → Phase 7 先做 B0 摸底，再补充更难任务。
 - **实验用模型配置固定**：`configs/llm/deepseek_flash_high.json` → 三角色统一 `deepseek-flash`、`thinking=enabled`、`reasoning_effort=high`、`temperature=0.0`、`max_tokens=8192`。四个关键值必须同时出现在 `run_config.json` 里，否则实验不可复现。
 
 ### 14.2 必须记住的集成约束
@@ -735,6 +741,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | `docs/PHASE4_PLAN.md` | Phase 4（几何证据驱动 Reflector）的文件级实施方案 |
 | `docs/PHASE5_PLAN.md` | Phase 5（CAD Playbook 与 Curator）的文件级实施方案 |
 | `docs/PHASE6_PLAN.md` | Phase 6（端到端闭环 + 对照基线骨架）的文件级实施方案 |
+| `docs/PHASE7_PLAN.md` | Phase 7（对照实验与消融）的实验矩阵与控制变量 |
 | `docs/PROGRESS.md` | 每阶段进度、关键发现、待确认事项 |
 | `configs/llm/deepseek_flash_high.json` | 三角色 LLM 配置（模型/温度/思考模式/max_tokens） |
 | `examples/cad/` | 4 个示例任务 + 4 个参考程序 + 无 LLM 端到端演示 |

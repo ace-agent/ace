@@ -26,6 +26,7 @@ import json
 import os
 import sys
 from pathlib import Path
+from typing import Optional
 
 # The official ACE logging prints emoji (e.g. "📊 Final Accuracy"). On a Chinese
 # Windows console the default codec is GBK and those prints raise
@@ -35,6 +36,7 @@ for _stream in (sys.stdout, sys.stderr):
     if hasattr(_stream, "reconfigure"):
         _stream.reconfigure(encoding="utf-8", errors="replace")
 
+from .baselines import NoOpCurator, NoOpReflector
 from .curator import CadCurator, make_store
 from .data_processor import DataProcessor, load_data
 from .playbook import CAD_SECTIONS
@@ -51,6 +53,35 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_PROFILE = REPO_ROOT / "configs" / "llm" / "deepseek_flash_high.json"
 DEFAULT_DATA_CONFIG = REPO_ROOT / "eval" / "cad" / "data" / "cad_config.json"
 DEFAULT_PLAYBOOK = REPO_ROOT / "configs" / "playbooks" / "cad_seed_initial.txt"
+STATIC_RULES_PLAYBOOK = REPO_ROOT / "configs" / "playbooks" / "cad_static_rules.txt"
+RETRIEVED_NOTES_PLAYBOOK = REPO_ROOT / "configs" / "playbooks" / "cad_retrieved_notes.txt"
+
+PLAYBOOK_MODES = ("none", "static", "retrieved", "evolved")
+
+
+def resolve_initial_playbook(
+    mode: str,
+    explicit_path: Optional[str] = None,
+    retrieved_path: Optional[str] = None,
+) -> Optional[str]:
+    """Choose the starting playbook for a baseline group (B0-B4).
+
+    * ``none``      - B0: start empty and never learn (no playbook at all)
+    * ``static``    - B1: fixed hand-written CAD rules, never updated
+    * ``retrieved`` - B2: frozen notes from an earlier run, never updated
+    * ``evolved``   - B3/B4: empty CAD sections that the Curator fills
+    """
+    if mode not in PLAYBOOK_MODES:
+        raise ValueError(f"unknown playbook mode: {mode!r}")
+    if explicit_path:
+        return explicit_path
+    if mode == "none":
+        return None
+    if mode == "static":
+        return str(STATIC_RULES_PLAYBOOK)
+    if mode == "retrieved":
+        return str(retrieved_path or RETRIEVED_NOTES_PLAYBOOK)
+    return str(DEFAULT_PLAYBOOK)
 
 
 def parse_args():
@@ -95,6 +126,18 @@ def parse_args():
     parser.add_argument("--initial_playbook_path", type=str, default=None)
     parser.add_argument("--playbook_token_budget", type=int, default=80000)
 
+    # Baseline switches (B0-B4, see docs/PHASE6_PLAN.md)
+    parser.add_argument("--playbook-mode", type=str, default="evolved",
+                        choices=list(PLAYBOOK_MODES),
+                        help="none=B0, static=B1, retrieved=B2, evolved=B3/B4")
+    parser.add_argument("--feedback-mode", type=str, default="evidence",
+                        choices=["evidence", "text"],
+                        help="evidence=geometry brief, text=official ACE wording (B3)")
+    parser.add_argument("--no-reflection", action="store_true",
+                        help="Skip Reflector and Curator entirely (B0/B1/B2)")
+    parser.add_argument("--retrieved-playbook", type=str, default=None,
+                        help="Playbook used by --playbook-mode retrieved")
+
     # Prompt / output configuration
     parser.add_argument("--json_mode", action=argparse.BooleanOptionalAction, default=True,
                         help="Ask the API for JSON output (recommended for CAD)")
@@ -118,7 +161,16 @@ def load_profile(path):
     return profile
 
 
-def preprocess_data(task_name, data_config, mode, limit, run_root, timeout_s, verify_roundtrip):
+def preprocess_data(
+    task_name,
+    data_config,
+    mode,
+    limit,
+    run_root,
+    timeout_s,
+    verify_roundtrip,
+    feedback_mode="evidence",
+):
     """Load CAD tasks and wrap them in a DataProcessor."""
     config_path = Path(data_config)
     if not config_path.exists():
@@ -133,6 +185,7 @@ def preprocess_data(task_name, data_config, mode, limit, run_root, timeout_s, ve
         run_root=str(Path(run_root) / "cad_runs"),
         timeout_s=timeout_s,
         verify_roundtrip=verify_roundtrip,
+        feedback_mode=feedback_mode,
     )
 
     def _resolve(path_str):
@@ -198,14 +251,19 @@ def main():
         run_root=args.save_path,
         timeout_s=args.timeout_s,
         verify_roundtrip=not args.no_roundtrip,
+        feedback_mode=args.feedback_mode,
     )
 
-    playbook_path = args.initial_playbook_path or str(DEFAULT_PLAYBOOK)
+    playbook_path = resolve_initial_playbook(
+        args.playbook_mode, args.initial_playbook_path, args.retrieved_playbook
+    )
     initial_playbook = load_initial_playbook(playbook_path)
+    print(f"Baseline: playbook_mode={args.playbook_mode} | "
+          f"feedback_mode={args.feedback_mode} | reflection={'off' if args.no_reflection else 'on'}")
     print("Initial playbook:", playbook_path if initial_playbook else "(empty)")
     if initial_playbook:
         missing = [name for name in CAD_SECTIONS if f"## {name}" not in initial_playbook]
-        if missing:
+        if missing and args.playbook_mode == "evolved":
             print(f"  WARNING: playbook is missing {len(missing)} CAD section(s): {missing}")
             print(f"  New bullets for those sections will fall back to OTHERS. "
                   f"Template: {DEFAULT_PLAYBOOK}")
@@ -223,19 +281,23 @@ def main():
         temperature=temperature,
         extra_body=extra_body,
     )
-    reflector = CadReflector(
-        ref_client, api_provider, reflector_model, max_tokens,
-        prompt_template=CAD_REFLECTOR_PROMPT,
-        prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
-        temperature=temperature, extra_body=extra_body,
-    )
-    curator = CadCurator(
-        cur_client, api_provider, curator_model, max_tokens,
-        store=store,
-        prompt_template=CAD_CURATOR_PROMPT,
-        prompt_template_no_gt=CAD_CURATOR_PROMPT_NO_GT,
-        temperature=temperature, extra_body=extra_body,
-    )
+    if args.no_reflection:
+        reflector = NoOpReflector()
+        curator = NoOpCurator()
+    else:
+        reflector = CadReflector(
+            ref_client, api_provider, reflector_model, max_tokens,
+            prompt_template=CAD_REFLECTOR_PROMPT,
+            prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
+            temperature=temperature, extra_body=extra_body,
+        )
+        curator = CadCurator(
+            cur_client, api_provider, curator_model, max_tokens,
+            store=store,
+            prompt_template=CAD_CURATOR_PROMPT,
+            prompt_template_no_gt=CAD_CURATOR_PROMPT_NO_GT,
+            temperature=temperature, extra_body=extra_body,
+        )
 
     AceCls = ACEBatch if args.batch_size > 1 else ACE
     ace_system = AceCls(
@@ -251,6 +313,11 @@ def main():
         reflector=reflector,
         curator=curator,
     )
+    if args.playbook_mode == "none":
+        # ACE falls back to its default section template for a falsy playbook;
+        # B0 must start with literally nothing in context.
+        ace_system.playbook = ""
+        ace_system.best_playbook = ""
 
     config = {
         "num_epochs": args.num_epochs,
@@ -267,6 +334,9 @@ def main():
         "save_dir": args.save_path,
         "test_workers": args.test_workers,
         "initial_playbook_path": playbook_path,
+        "playbook_mode": args.playbook_mode,
+        "feedback_mode": args.feedback_mode,
+        "reflection_enabled": not args.no_reflection,
         "cad_playbook_meta": str(store.meta_path),
         "cad_playbook_audit": str(store.audit_path),
         "api_provider": api_provider,
@@ -300,7 +370,11 @@ def main():
         print("\nReflection stats (geometry-grounded validation):")
         print(json.dumps(reflector.reflection_stats(), ensure_ascii=False, indent=2))
 
-        quality = curator.quality_report(ace_system.playbook)
+        quality = store.quality_report(ace_system.playbook)
+        if hasattr(curator, "curation_stats"):
+            quality.update(curator.curation_stats())
+        quality["meta_path"] = str(store.meta_path)
+        quality["audit_path"] = str(store.audit_path)
         quality_path = Path(args.save_path) / "playbook_quality.json"
         quality_path.write_text(
             json.dumps(quality, ensure_ascii=False, indent=2), encoding="utf-8"

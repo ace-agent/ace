@@ -1,0 +1,35 @@
+## CAD_DESIGN_RULES
+
+[cad-00001] helpful=0 harmful=0 :: Keep all dimensions in millimetres and place the part so that its bounding box is centred at the origin when the task declares a part-centre origin; do not translate a primitive that is already centred.
+
+## CAD_MODELING_RECIPES
+
+[cad-00002] helpful=0 harmful=0 :: Start from the simplest primitive that matches the bounding box (box for rectangular, circle+extrude for cylindrical), then add or remove features one at a time; assign the final geometry to `result`.
+
+## CAD_FEATURE_STRATEGIES
+
+[cad-00003] helpful=0 harmful=0 :: For a through feature, build the cutter so that it extends past both faces of the body before the boolean; a cutter that starts on a face can leave a blind pocket.
+
+## CAD_SELECTION_STRATEGIES
+
+[cad-00004] helpful=0 harmful=0 :: Select edges by direction (for example "|Z" for vertical edges) and faces by normal (for example ">Z" for the top face); never rely on numeric indices, which change when features are added.
+
+[cad-00005] helpful=0 harmful=0 :: After selecting faces or edges, check that the expected number was selected before applying an operation; a selector that matches too few or too many entities is a common silent failure.
+
+## CAD_FAILURE_PATTERNS
+
+[cad-00006] helpful=0 harmful=0 :: A fillet fails when its radius is not strictly smaller than the available geometry (for example half the width of the feature being rounded); reduce the radius or split the operation when the kernel reports that the operation is not done.
+
+## CAD_RECOVERY_STRATEGIES
+
+[cad-00007] helpful=0 harmful=0 :: When an operation fails, rebuild the previous state and try a different strategy: adjust the parameter, split one operation into several, or change the operation order.
+
+## CAD_KERNEL_KNOWLEDGE
+
+[cad-00008] helpful=0 harmful=0 :: `hole(diameter)` removes material through the whole solid from the selected workplane; pass an explicit depth for a blind hole. Cutting tools must be closed solids, not open sketches.
+
+## CAD_VALIDATION_RULES
+
+[cad-00009] helpful=0 harmful=0 :: Before concluding, compare the measured volume against the expected volume and check that the expected number of solids was produced; because feature volumes are additive, a mismatch points at the feature whose contribution is wrong.
+
+## CAD_CASE_MEMORY

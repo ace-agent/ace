@@ -279,9 +279,51 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 6 — 端到端闭环 + 对照基线骨架 ⏳ 下一步
+## Phase 6 — 端到端闭环 + 对照基线骨架 ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE6_PLAN.md`：`demo_closed_loop.py`（before/after playbook diff）、B0–B4 三开关实现（`--feedback-mode` / `--playbook-mode` / `--no-reflection`）、`eval/cad/metrics.py`、数据集扩到 30 条。
+### 交付物
+
+| 文件 | 作用 |
+|---|---|
+| `scripts/demo_closed_loop.py` | 闭环 demo：adapt（train/val-only 配置）→ v0（空模板）→ v1（适应后），产出 `demo_report.json` + `playbook_diff.md` + 三份 `metrics_*.json` |
+| `eval/cad/metrics.py` | 从产物目录离线重算 12 项指标 + `aggregate_metrics`（均值/std/求和） |
+| `eval/cad/baselines.py` | `NoOpReflector` / `NoOpCurator`（B0–B2 用，永不调用 API） |
+| `eval/cad/run.py` | 三个基线开关：`--playbook-mode {none,static,retrieved,evolved}`、`--feedback-mode {text,evidence}`、`--no-reflection` |
+| `configs/playbooks/cad_static_rules.txt` | B1 固定规则（9 节，9 条参数化规则） |
+| `configs/playbooks/cad_retrieved_notes.txt` | B2 只读快照（来源与派生运行记录在文件头，可审计） |
+| `scripts/build_seed_tasks.py` | 数据集扩到 **30 条（15/7/8）**，新增 `metadata.family` |
+| `tests/cad/{test_metrics,test_demo_closed_loop}.py` + `test_run_wiring` 扩展 | 新增 19 个测试 |
+
+### 测试与实跑
+
+| 项目 | 结果 |
+|---|---|
+| `pytest tests/cad` | **197 passed in 54.43s** |
+| 数据集重建 | 30/30 参考程序一次通过，GT 全部内核测量（含六棱柱 10392.305、梯形棱柱 8000、沉头孔 23462.788 等） |
+| 闭环 demo（`--limit-train 2 --limit-test 2`） | adapt：3 次执行、6 条经验、`non_param=0.0`、证据覆盖 1.0；v0/v1 各 2 次执行；生成 diff 与报告 |
+| B0 基线（`--playbook-mode none --no-reflection`） | 初始 playbook 为空、`entries_total=0`、`skipped_curation_calls` 记录正常 |
+| 官方 finance/mind2web | 未受影响 |
+
+### 关键结论与限制
+
+1. **demo 的 Δ=0**：两条测试任务（贯穿槽、圆角+孔）在 v0 空 playbook 下就已 1.0，说明**当前测试集对模型太容易**，无法测出迁移收益。这不否定机制，但意味着 Phase 7 必须先做「B0 摸底」，把饱和任务标出来或补充更难的任务。
+2. 指标已可离线重算：即使没有 API，也能从 `cad_execution_summary.json`、`detailed_llm_logs/`、`geometry_report.json` 复算 12 项指标。
+3. B0 的空 playbook 需要显式覆盖：`ACE.__init__` 对空字符串会回退到官方 7 分节模板，`run.py` 在 `playbook-mode none` 时把 `playbook`/`best_playbook` 置空（有测试保障）。
+
+### 本阶段修掉/规避的缺陷
+
+| # | 问题 | 处理 |
+|---|---|---|
+| 1 | demo 的 adapt 阶段若用完整数据配置，会额外跑 initial/final 测试（多花钱） | 写入 train/val-only 的临时配置 |
+| 2 | v1 阶段换目录后 sidecar 为空，导致质量指标显示 0 | demo 用 adapt 的 sidecar 重算 v1 质量并覆盖指标 |
+| 3 | `non_parametric_rate` 把「未被 sidecar 跟踪的条目」也算作非参数化 | 改为只在 tracked 条目上计算，并新增 `tracked_entries` |
+| 4 | before/after 共用目录会让 CAD 执行缓存掩盖差异 | 三个阶段各自独立 `run_root` |
+
+---
+
+## Phase 7 — 对照实验与消融 ⏳ 下一步
+
+详细方案见 `docs/PHASE7_PLAN.md`：B0–B4 五组 + 4 组消融（A1 无证据、A2 无 applicability、A3 无去重/淘汰、A4 只用执行状态判分）、`scripts/run_experiment.py`（矩阵执行 + `--resume` + 聚合）、`docs/RESULTS.md`（只从产物生成）。**前置动作：先跑 B0 摸底，找出模型在无经验时确实失败的任务**，否则测试集饱和。
 
 ---
 
@@ -289,4 +331,4 @@ Reflector 输出（节选）：
 
 1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置，`extra_body` 实测到达 API。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **实验预算**（Phase 7 前）：B0–B4 × 30 任务 × 3 次 ≈ 数百次调用；需要确认可接受的 token 预算与是否分批跑。
+3. **实验预算**：Phase 7 预计 500–900 次 LLM 调用（8 测试任务 × 3 次 × 5 组 + 消融）。需要确认可接受的预算与是否分批跑。

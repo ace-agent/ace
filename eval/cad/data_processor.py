@@ -65,6 +65,7 @@ class DataProcessor:
         run_root: str = "./results/cad_runs",
         timeout_s: float = 120.0,
         verify_roundtrip: bool = True,
+        feedback_mode: str = "evidence",
     ):
         """
         Args:
@@ -72,11 +73,16 @@ class DataProcessor:
             run_root: directory that receives one folder per execution.
             timeout_s: wall-clock timeout for a single CAD program.
             verify_roundtrip: check STEP export/re-import consistency per run.
+            feedback_mode: ``evidence`` sends the geometry brief to the Reflector
+                (B4); ``text`` sends the official ACE sentence instead (B3).
         """
+        if feedback_mode not in ("evidence", "text"):
+            raise ValueError(f"feedback_mode must be 'evidence' or 'text', got {feedback_mode!r}")
         self.task_name = task_name
         self.run_root = Path(run_root)
         self.timeout_s = timeout_s
         self.verify_roundtrip = verify_roundtrip
+        self.feedback_mode = feedback_mode
 
         self._lock = threading.Lock()
         self._results: Dict[str, Dict[str, Any]] = {}
@@ -185,9 +191,21 @@ class DataProcessor:
 
         Uses the cached execution for ``(prediction, target)``; the CAD kernel is
         never run twice for the same program within one training step.
+
+        In ``text`` feedback mode (baseline B3) the official ACE sentence is
+        returned instead, so the only difference to B4 is the presence of
+        geometry evidence.
         """
-        result = self.evidence_for(prediction, target)
         verdict = "correct" if is_correct else "incorrect"
+
+        if self.feedback_mode == "text":
+            return (
+                "Predicted answer matches ground truth"
+                if is_correct
+                else "Predicted answer does not match ground truth"
+            )
+
+        result = self.evidence_for(prediction, target)
 
         if result is None:
             return json.dumps(

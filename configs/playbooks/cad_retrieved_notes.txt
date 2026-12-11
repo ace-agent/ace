@@ -1,0 +1,25 @@
+# Frozen snapshot of a real adaptation run (results/smoke_p5, 2026-12-11).
+# Used as the B2 "retrieved notes" baseline: the notes are read-only, the agent
+# never reflects and never curates. Provenance is recorded here on purpose so the
+# baseline can be audited; bullet ids are the ones that run produced.
+#
+# Source run: eval.cad.run --task_name cad_hard --mode offline --limit 2
+# Entries: 5 candidates, non_parametric_rate=0.0, evidence_coverage_rate=1.0.
+
+## CAD_FEATURE_STRATEGIES
+
+[cfs-00001] helpful=1 harmful=0 :: For a through-feature in a prismatic body, build the cutter profile on a plane perpendicular to the cut direction and extrude it symmetrically (both directions) by a depth strictly greater than the body extent along that direction, so the cutter protrudes past both faces and the boolean never resolves a coplanar cutter face; verify the result is a single valid solid with the expected face count.
+
+## CAD_KERNEL_KNOWLEDGE
+
+[ckk-00005] helpful=0 harmful=0 :: Cylindrical faces produced by filleting vertical edges and cylindrical faces produced by a through cut can report opposite axis-direction signs (for example +Z vs -Z) even when the feature axes are geometrically parallel, because the sign follows face orientation convention rather than the modelling operation. Classify cylinders by radius and axis parallelism (compare the absolute axis vector) instead of by the signed axis direction.
+
+## CAD_VALIDATION_RULES
+
+[cvr-00002] helpful=0 harmful=0 :: When a target volume is given for a body with a single cut feature, compute the volume deficit as base-body volume minus target volume and evaluate candidate cutter cross-section formulas per unit depth (rectangular: w*L; stadium: w*(L-w)+pi*(w/2)^2, where L is overall length and w is width). Select the profile whose predicted removed volume matches the deficit, then confirm it from topology: an obround slot yields exactly two cylindrical faces whose radius equals w/2.
+
+[cvr-00003] helpful=0 harmful=0 :: For a prismatic body whose rounded vertical edges and vertical through holes are all axis-aligned, predict the cylindrical face count as (number of filleted edges) + (number of through holes) and compare it with the measured cylinder count; a larger value signals sliver faces left by a boolean, a smaller value signals a silently dropped or merged feature.
+
+[cvr-00004] helpful=0 harmful=0 :: When a target volume covers a body with both rounded edges and through holes, derive the expected volume symbolically as V = X*Y*Z - n_fillet*(r_f^2*(1 - pi/4))*Z - n_hole*pi*r_h^2*Z and compare it to the measured volume within the relative tolerance. Because the terms are additive per feature, a mismatch on the fillet term localises to a wrong fillet radius or wrong edge set, while a mismatch on the hole term localises to a wrong hole radius, wrong hole count, or a non-through cut.
+
+## CAD_CASE_MEMORY
