@@ -88,3 +88,29 @@ def test_every_task_has_derived_level3_constraints():
         assert task["constraints"]["topology"]["faces"] > 0
         assert task["constraints"]["expected_solid_count"] == 1
         assert task["constraints"]["volume"]["target"] > 0
+
+
+def test_medium_families_build_and_cover_the_instruction():
+    from scripts.filter_tasks import consistency_coverage
+
+    medium = ["med_holes_pocket", "med_fillet_holes", "med_boss_holes", "med_slot_holes"]
+    tasks = generator.generate(count=8, seed=99, styles=["standard"], families=medium)
+
+    assert len(tasks) == 8
+    families = {task["metadata"]["family"] for task in tasks}
+    assert families <= set(medium)
+
+    for task in tasks:
+        constraints = task["constraints"]
+        holes = constraints["holes"]
+        if "groups" in holes:  # slot end caps and holes have different diameters
+            assert sum(group["count"] for group in holes["groups"]) >= 2
+        else:
+            assert holes["count"] >= 2
+        coverage = consistency_coverage(task["instruction"], constraints)
+        assert coverage["coverage"] >= 0.5
+
+
+def test_unknown_family_is_rejected():
+    with pytest.raises(KeyError):
+        generator.generate(count=2, seed=1, styles=["standard"], families=["does_not_exist"])

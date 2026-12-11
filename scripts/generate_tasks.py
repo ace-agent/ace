@@ -477,8 +477,156 @@ FAMILIES: Dict[str, Tuple[Callable[[random.Random], Dict[str, Any]], Callable[[D
 }
 
 
+
+# ---------------------------------------------------------------------------
+# medium difficulty: 2-3 interacting features (target B0 pass rate 20-60%)
+# ---------------------------------------------------------------------------
+def _med_holes_pocket_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(60, 111, 10))
+    W = rng.choice(range(40, 81, 10))
+    T = rng.choice(range(10, 21, 2))
+    depth = rng.choice(range(3, max(4, T - 3), 2))
+    d = rng.choice((4, 5, 6))
+    px = rng.choice(range(int(L * 0.28), int(L * 0.4), 4))
+    py = rng.choice(range(int(W * 0.25), int(W * 0.38), 4))
+    return {"L": L, "W": W, "T": T, "depth": depth, "d": d, "px": px, "py": py,
+            "pw": rng.choice(range(18, 36, 4)), "pd": rng.choice(range(10, 21, 4))}
+
+
+def _med_holes_pocket_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]})\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, -{p["py"]}), ({p["px"]}, -{p["py"]})]).hole({p["d"]})\n'
+        f'result = result.faces(">Z").workplane().rect({p["pw"]}, {p["pd"]}).cutBlind(-{p["depth"]})\n'
+    )
+
+
+def _med_holes_pocket_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    d, px, py = _fmt(p["d"]), _fmt(p["px"]), _fmt(p["py"])
+    pw, pd, depth = _fmt(p["pw"]), _fmt(p["pd"]), _fmt(p["depth"])
+    if style == "terse":
+        return f"Plate {L} x {W} x {T} mm, 2 x D{d} holes at (+-{px}, -{py}), pocket {pw} x {pd} x {depth}."
+    return (
+        f"Create a {L} x {W} x {T} mm block centred at the origin, drill two {d} mm through holes "
+        f"at (+-{px}, -{py}) mm, then cut a centred pocket {pw} x {pd} mm and {depth} mm deep."
+    )
+
+
+def _med_fillet_holes_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(60, 111, 10))
+    W = rng.choice(range(40, 81, 10))
+    T = rng.choice(range(8, 21, 2))
+    r = rng.choice((2, 3))
+    d = rng.choice((4, 5, 6))
+    px = rng.choice(range(int(L * 0.2), int(L * 0.45), 5))
+    py = rng.choice(range(int(W * 0.15), int(W * 0.35), 5))
+    return {"L": L, "W": W, "T": T, "r": r, "d": d, "px": px, "py": py}
+
+
+def _med_fillet_holes_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]}).edges("|Z").fillet({p["r"]})\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, {p["py"]}), ({p["px"]}, -{p["py"]})]).hole({p["d"]})\n'
+    )
+
+
+def _med_fillet_holes_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    r, d, px, py = _fmt(p["r"]), _fmt(p["d"]), _fmt(p["px"]), _fmt(p["py"])
+    if style == "terse":
+        return f"Block {L} x {W} x {T} mm, vertical fillet R{r}, 2 x D{d} holes at (+-{px}, -+{py})."
+    return (
+        f"Create a {L} x {W} x {T} mm block centred at the origin, fillet its four vertical edges "
+        f"with radius {r} mm, then drill two {d} mm through holes at ({-p['px']}, {py}) and "
+        f"({px}, {-p['py']}) mm."
+    )
+
+
+def _med_boss_holes_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(70, 111, 10))
+    W = rng.choice(range(50, 81, 10))
+    T = rng.choice(range(8, 17, 2))
+    bd = rng.choice((16, 20, 24))
+    bh = rng.choice((4, 6, 8))
+    d = rng.choice((4, 5))
+    px = rng.choice(range(int(L * 0.3), int(L * 0.42), 5))
+    py = rng.choice(range(int(W * 0.25), int(W * 0.38), 5))
+    return {"L": L, "W": W, "T": T, "bd": bd, "bh": bh, "d": d, "px": px, "py": py}
+
+
+def _med_boss_holes_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]})\n'
+        f'result = result.faces(">Z").workplane().circle({p["bd"] / 2:g}).extrude({p["bh"]})\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, {p["py"]}), ({p["px"]}, -{p["py"]})]).hole({p["d"]})\n'
+    )
+
+
+def _med_boss_holes_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    bd, bh, d = _fmt(p["bd"]), _fmt(p["bh"]), _fmt(p["d"])
+    px, py = _fmt(p["px"]), _fmt(p["py"])
+    total = _fmt(p["T"] + p["bh"])
+    if style == "terse":
+        return (f"Plate {L} x {W} x {T} mm, boss D{bd} x {bh} (total {total}), "
+                f"2 x D{d} holes at (+-{px}, -+{py}).")
+    return (
+        f"Create a {L} x {W} x {T} mm block centred at the origin, add a {bd} mm diameter boss "
+        f"{bh} mm tall on the top face (overall height {total} mm), then drill two {d} mm through "
+        f"holes at ({-p['px']}, {py}) and ({px}, {-p['py']}) mm."
+    )
+
+
+def _med_slot_holes_params(rng: random.Random) -> Dict[str, Any]:
+    L = rng.choice(range(70, 121, 10))
+    W = rng.choice(range(45, 81, 10))
+    T = rng.choice(range(8, 17, 2))
+    width = rng.choice((6, 8, 10))
+    length = rng.choice(range(24, int(L * 0.55), 6))
+    d = rng.choice((4, 5))
+    px = rng.choice(range(int(L * 0.25), int(L * 0.4), 5))
+    py = rng.choice(range(int(W * 0.22), int(W * 0.35), 5))
+    return {"L": L, "W": W, "T": T, "width": width, "length": length, "d": d, "px": px, "py": py}
+
+
+def _med_slot_holes_program(p: Dict[str, Any]) -> str:
+    return (
+        'import cadquery as cq\n\n'
+        f'result = cq.Workplane("XY").box({p["L"]}, {p["W"]}, {p["T"]})\n'
+        f'result = result.faces(">Z").workplane().slot2D({p["length"]}, {p["width"]}).cutThruAll()\n'
+        f'result = result.faces(">Z").workplane().pushPoints([(-{p["px"]}, {p["py"]}), ({p["px"]}, -{p["py"]})]).hole({p["d"]})\n'
+    )
+
+
+def _med_slot_holes_instruction(p: Dict[str, Any], style: str) -> str:
+    L, W, T = _fmt(p["L"]), _fmt(p["W"]), _fmt(p["T"])
+    width, length, d = _fmt(p["width"]), _fmt(p["length"]), _fmt(p["d"])
+    px, py = _fmt(p["px"]), _fmt(p["py"])
+    if style == "terse":
+        return (f"Plate {L} x {W} x {T} mm, through slot {length} x {width} along X, "
+                f"2 x D{d} holes at (+-{px}, -+{py}).")
+    return (
+        f"Create a {L} x {W} x {T} mm block centred at the origin, cut a {length} x {width} mm slot "
+        f"through the full thickness along X, then drill two {d} mm through holes at "
+        f"({-p['px']}, {py}) and ({px}, {-p['py']}) mm."
+    )
+
+
+MEDIUM_FAMILIES = (
+    ("med_holes_pocket", _med_holes_pocket_params, _med_holes_pocket_program, _med_holes_pocket_instruction),
+    ("med_fillet_holes", _med_fillet_holes_params, _med_fillet_holes_program, _med_fillet_holes_instruction),
+    ("med_boss_holes", _med_boss_holes_params, _med_boss_holes_program, _med_boss_holes_instruction),
+    ("med_slot_holes", _med_slot_holes_params, _med_slot_holes_program, _med_slot_holes_instruction),
+)
+
 FAMILIES["hard_plate"] = (_hard_plate_params, _hard_plate_program, _hard_plate_instruction, CENTRE)
 FAMILIES["hard_housing"] = (_hard_housing_params, _hard_housing_program, _hard_housing_instruction, CENTRE)
+for _name, _params, _program, _instruction in MEDIUM_FAMILIES:
+    FAMILIES[_name] = (_params, _program, _instruction, CENTRE)
 
 
 def sample_parameters(family: str, rng: random.Random) -> Dict[str, Any]:
