@@ -181,14 +181,63 @@ python examples/cad/demo_executor.py   →  examples run: 4 | failed: 0
 
 ---
 
-## Phase 4 — 几何证据驱动 Reflector ⏳ 下一步
+## Phase 4 — 几何证据驱动 Reflector ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE4_PLAN.md`：`build_reflection_brief`、`utils.build_environment_feedback` 钩子（4 处写死字符串）、CAD Reflector prompt（observations/hypotheses/lessons/evidence_refs）、证据校验与丢弃统计。
+### 交付物
+
+| 文件 | 作用 |
+|---|---|
+| `cadkit/evidence.py` | 新增 `build_reflection_brief()`：只保留判定相关字段、每段带稳定 `evidence_ref`、圆柱面截断、异常消息截断（≤1200 tokens 有测试） |
+| `utils.py` | 新增 `build_environment_feedback()` 钩子（含异常/空值回退，官方措辞逐字保留） |
+| `ace/ace.py`、`ace/ace_batch.py` | 4 处写死的 `environment_feedback` 改为走钩子 |
+| `eval/cad/prompts/cad_reflector.py` | CAD Reflector prompt（GT / no-GT 两版）：observations 必须引用证据、hypotheses 标置信度、lessons 必须带 applicability |
+| `eval/cad/reflection.py` | JSON 解析、证据校验、丢弃统计、`CadReflector` 包装（fail-open） |
+| `eval/cad/data_processor.py` | `build_environment_feedback()`：命中执行缓存，附 `verdict` |
+| `eval/cad/run.py` | 注入 `CadReflector`、输出反思质量统计 |
+| `tests/cad/test_{reflection_brief,reflection,environment_feedback_hook,ace_reflection_hook}.py` | 新增 39 个测试 |
+
+### 测试与实跑
+
+| 项目 | 结果 |
+|---|---|
+| `pytest tests/cad` | **151 passed in 59.90s** |
+| offline（2 条硬任务：贯穿槽 + 圆角孔） | 初始 1.0 / 最终 1.0；9 次 CAD 执行（8 通过、1 次 `dimension_mismatch`） |
+| 反思质量 | 2 次反思、26 条 observation、6 条 lesson、**0 条被丢弃**、`evidence_available=2` |
+
+### 最有价值的一次真实反思（可作为论文示例）
+
+任务：60×40×10 板，贯穿槽 30×8。模型把槽刀从 XY 平面向上拉伸，结果只切掉上半部分（变成盲槽）。
+
+证据 brief 给出：`failed_checks.volume`（期望 21737.345175 / 实际 22868.672588）、`actual.faces=11`、`topology.cylinder_count=2`、`radius=4.0`、`axis_direction=[0,0,-1]`。
+
+Reflector 输出（节选）：
+
+> "…the solid has 11 faces, which matches a blind pocket … rather than a through slot … The generator built the block centred at the origin (z from -5 to +5) but extruded the cutter from the XY plane upward, so the cutter only overlapped the upper half of the plate. The cross-section interpretation was correct; the cutter's extent along Z was not."
+
+并产出可迁移教训：`不要从草图平面单向拉伸切刀（会得到盲槽），应使用 extrude(..., both=True) 或平移切刀`。这正是「几何证据 → 事实 → 假设 → 经验」的完整链路。
+
+### 仍然存在的问题（Phase 5 要解决）
+
+1. **参数化没有自动发生**：Playbook 里仍出现 `23640.0`、`2262.654825 mm^3`、`60x40x10` 等任务特异常数（虽然诊断质量明显提升）。→ Phase 5 用 applicability + 参数化检测处理。
+2. **CAD 分节尚未启用**：Curator 仍写入官方 7 个分节；Phase 5 启用 `CAD_*` 分节（slug ≥3 字母）。
+3. **本阶段修掉的新缺陷**：Windows PowerShell 写出的 JSON 带 BOM → `json.loads` 失败。已把任务/配置/报告读取统一改为 `utf-8-sig`。
+
+### 变更文件
+
+- 修改：`cadkit/evidence.py`、`utils.py`、`ace/ace.py`、`ace/ace_batch.py`、`eval/cad/{data_processor,run}.py`、`cadkit/task_schema.py`（读取编码）
+- 新增：`eval/cad/{reflection.py,prompts/cad_reflector.py}`、`tests/cad/test_{reflection_brief,reflection,environment_feedback_hook,ace_reflection_hook}.py`
+- 文档：`docs/PHASE5_PLAN.md`
+
+---
+
+## Phase 5 — CAD Playbook 与 Curator ⏳ 下一步
+
+详细方案见 `docs/PHASE5_PLAN.md`：9 个 `CAD_*` 分节 + sidecar 元数据（applicability/evidence/status）、参数化检测、确定性去重与淘汰、`CadCurator` 包装。
 
 ---
 
 ## 待确认事项
 
-1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置并实测生效（`extra_body` 已到达 API，日志可查）。
+1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置，`extra_body` 实测到达 API。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **实验规模**：Phase 6 需要决定种子集扩到多少条、每任务跑几次、B0–B4 的预算上限（目前 12 条种子任务仅够冒烟）。
+3. **实验规模**（Phase 6 前必须定）：种子集扩到多少条、每任务重复次数、B0–B4 的 token 预算上限。目前 12 条种子任务只够冒烟。

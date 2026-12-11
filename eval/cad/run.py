@@ -37,9 +37,11 @@ for _stream in (sys.stdout, sys.stderr):
 
 from .data_processor import DataProcessor, load_data
 from .prompts.cad_generator import CAD_GENERATOR_PROMPT
+from .prompts.cad_reflector import CAD_REFLECTOR_PROMPT, CAD_REFLECTOR_PROMPT_NO_GT
+from .reflection import CadReflector
 
 from ace import ACE, ACEBatch
-from ace.core import Curator, Generator, Reflector
+from ace.core import Curator, Generator
 from utils import initialize_clients
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -102,7 +104,7 @@ def load_profile(path):
     profile_path = Path(path)
     if not profile_path.exists():
         raise FileNotFoundError(f"LLM profile not found: {profile_path}")
-    profile = json.loads(profile_path.read_text(encoding="utf-8"))
+    profile = json.loads(profile_path.read_text(encoding="utf-8-sig"))
     print(f"Loaded LLM profile: {profile_path} ({profile.get('profile', 'unnamed')})")
     print(f"  provider      : {profile['api_provider']}")
     print(f"  models        : {profile['generator_model']} / {profile['reflector_model']} / {profile['curator_model']}")
@@ -117,7 +119,7 @@ def preprocess_data(task_name, data_config, mode, limit, run_root, timeout_s, ve
     config_path = Path(data_config)
     if not config_path.exists():
         raise FileNotFoundError(f"Data config not found: {config_path}")
-    configs = json.loads(config_path.read_text(encoding="utf-8"))
+    configs = json.loads(config_path.read_text(encoding="utf-8-sig"))
     if task_name not in configs:
         raise KeyError(f"Task '{task_name}' not in {config_path}: {sorted(configs)}")
     config = configs[task_name]
@@ -157,7 +159,7 @@ def preprocess_data(task_name, data_config, mode, limit, run_root, timeout_s, ve
 
 def load_initial_playbook(path):
     if path and os.path.exists(path):
-        with open(path, "r", encoding="utf-8") as f:
+        with open(path, "r", encoding="utf-8-sig") as f:
             return f.read()
     return None
 
@@ -207,8 +209,10 @@ def main():
         temperature=temperature,
         extra_body=extra_body,
     )
-    reflector = Reflector(
+    reflector = CadReflector(
         ref_client, api_provider, reflector_model, max_tokens,
+        prompt_template=CAD_REFLECTOR_PROMPT,
+        prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
         temperature=temperature, extra_body=extra_body,
     )
     curator = Curator(
@@ -274,6 +278,8 @@ def main():
         print("\nCAD execution summary:")
         print(json.dumps(processor.stats(), ensure_ascii=False, indent=2))
         print(f"Summary written to {summary_path}")
+        print("\nReflection stats (geometry-grounded validation):")
+        print(json.dumps(reflector.reflection_stats(), ensure_ascii=False, indent=2))
 
     return results
 

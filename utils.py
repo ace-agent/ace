@@ -57,6 +57,39 @@ def initialize_clients(api_provider):
     print(f"Using {api_provider} API for all models")
     return generator_client, reflector_client, curator_client
 
+def build_environment_feedback(data_processor, question, prediction, target, is_correct):
+    """Build the ``environment_feedback`` string passed to the Reflector.
+
+    Task-agnostic hook: if the data processor exposes
+    ``build_environment_feedback(question=..., prediction=..., target=..., is_correct=...)``
+    its output is used (e.g. the CAD geometry evidence brief). Otherwise the
+    official ACE wording is returned unchanged, so existing tasks behave
+    exactly as before.
+
+    Any exception raised by a task-specific builder falls back to the official
+    wording instead of interrupting training.
+    """
+    builder = getattr(data_processor, "build_environment_feedback", None)
+    if builder is not None:
+        try:
+            feedback = builder(
+                question=question,
+                prediction=prediction,
+                target=target,
+                is_correct=is_correct,
+            )
+            if isinstance(feedback, str) and feedback.strip():
+                return feedback
+        except Exception as exc:  # noqa: BLE001 - never break training on feedback
+            print(f"Warning: build_environment_feedback failed: {type(exc).__name__}: {exc}")
+
+    return (
+        "Predicted answer matches ground truth"
+        if is_correct
+        else "Predicted answer does not match ground truth"
+    )
+
+
 def get_section_slug(section_name):
     """Convert section name to slug format (3-5 chars)"""
     # Common section mappings - updated to match original sections

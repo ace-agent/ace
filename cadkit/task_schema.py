@@ -251,14 +251,14 @@ def parse_target(target: str) -> Dict[str, Any]:
 
 def load_task(path: Any) -> CadTask:
     """Load one task from a JSON file."""
-    raw = json.loads(Path(path).read_text(encoding="utf-8"))
+    raw = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     return CadTask.from_dict(raw)
 
 
 def load_tasks(path: Any) -> List[CadTask]:
     """Load tasks from JSONL, a JSON array, ``{"tasks": [...]}`` or one task object."""
     target = Path(path)
-    text = target.read_text(encoding="utf-8")
+    text = target.read_text(encoding="utf-8-sig")
 
     if target.suffix.lower() == ".jsonl":
         records: Iterable[Dict[str, Any]] = [

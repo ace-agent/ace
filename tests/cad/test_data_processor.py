@@ -140,3 +140,69 @@ def test_target_without_task_id_still_grades(processor):
     # unknown task id must not crash grading; it is still measurable
     result = processor.answer_is_correct(BOX_OK, json.dumps(payload))
     assert result is True
+
+
+# ---------------------------------------------------------------------------
+# Phase 4: geometry evidence brief handed to the Reflector
+# ---------------------------------------------------------------------------
+def test_evidence_brief_reports_geometry_failure(processor):
+    sample = _sample()
+    processor.answer_is_correct(BOX_WRONG, sample["target"])
+
+    feedback = processor.build_environment_feedback(
+        question=sample["question"],
+        prediction=BOX_WRONG,
+        target=sample["target"],
+        is_correct=False,
+    )
+    brief = json.loads(feedback)
+
+    assert brief["verdict"] == "incorrect"
+    assert brief["execution"]["status"] == "success"
+    assert brief["execution"]["failure_type"] == "dimension_mismatch"
+    assert any(check["name"] == "volume" for check in brief["failed_checks"])
+    assert "actual.volume" in brief["evidence_refs"]
+    assert "verdict" in brief["evidence_refs"]
+    assert brief["task_id"] == "cad-box-001"
+
+
+def test_evidence_brief_uses_the_execution_cache(processor):
+    sample = _sample()
+    processor.answer_is_correct(BOX_OK, sample["target"])
+    processor.build_environment_feedback(
+        question="q", prediction=BOX_OK, target=sample["target"], is_correct=True
+    )
+
+    assert processor.stats()["executions"] == 1
+
+
+def test_evidence_brief_without_execution_is_explicit(processor):
+    sample = _sample()
+
+    feedback = processor.build_environment_feedback(
+        question="q", prediction=BOX_OK, target=sample["target"], is_correct=False
+    )
+    brief = json.loads(feedback)
+
+    assert brief["verdict"] == "incorrect"
+    assert "no CAD execution evidence" in brief["note"]
+    assert brief["evidence_refs"] == ["verdict"]
+
+
+def test_evidence_brief_reports_kernel_failure(processor):
+    sample = _sample()
+    failing = (
+        'import cadquery as cq\n\n'
+        'result = cq.Workplane("XY").box(10, 10, 10).edges("|Z").fillet(500)\n'
+    )
+    processor.answer_is_correct(failing, sample["target"])
+
+    brief = json.loads(
+        processor.build_environment_feedback(
+            question="q", prediction=failing, target=sample["target"], is_correct=False
+        )
+    )
+
+    assert brief["execution"]["failure_type"] == "kernel_operation_failed"
+    assert brief["execution"]["exception_type"] == "StdFail_NotDone"
+    assert "execution.exception_message" in brief["evidence_refs"]

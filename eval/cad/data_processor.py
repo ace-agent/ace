@@ -29,6 +29,7 @@ import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from cadkit.evidence import build_reflection_brief
 from cadkit.executor import execute_program, make_run_dir
 from cadkit.task_schema import CadTask, parse_target
 
@@ -44,11 +45,11 @@ def load_data(data_path: str) -> List[Dict[str, Any]]:
     if path.suffix.lower() == ".jsonl":
         records = [
             json.loads(line)
-            for line in path.read_text(encoding="utf-8").splitlines()
+            for line in path.read_text(encoding="utf-8-sig").splitlines()
             if line.strip()
         ]
     else:
-        parsed = json.loads(path.read_text(encoding="utf-8"))
+        parsed = json.loads(path.read_text(encoding="utf-8-sig"))
         records = parsed if isinstance(parsed, list) else parsed.get("tasks", [])
 
     print(f"Loaded {len(records)} samples from {data_path}")
@@ -172,6 +173,40 @@ class DataProcessor:
     # ------------------------------------------------------------------
     # 3. reporting helpers (used by run.py and Phase 4 reflection)
     # ------------------------------------------------------------------
+    def build_environment_feedback(
+        self,
+        *,
+        question: str,
+        prediction: str,
+        target: str,
+        is_correct: bool,
+    ) -> str:
+        """Geometry evidence brief handed to the Reflector (Phase 4 hook).
+
+        Uses the cached execution for ``(prediction, target)``; the CAD kernel is
+        never run twice for the same program within one training step.
+        """
+        result = self.evidence_for(prediction, target)
+        verdict = "correct" if is_correct else "incorrect"
+
+        if result is None:
+            return json.dumps(
+                {
+                    "verdict": verdict,
+                    "note": "no CAD execution evidence available for this prediction",
+                    "evidence_refs": ["verdict"],
+                },
+                ensure_ascii=False,
+                indent=2,
+            )
+
+        brief = build_reflection_brief(result["report"], task=self._task_from_target(target))
+        brief["verdict"] = verdict
+        refs = brief.setdefault("evidence_refs", [])
+        if "verdict" not in refs:
+            refs.append("verdict")
+        return json.dumps(brief, ensure_ascii=False, indent=2)
+
     def evidence_for(self, predicted: str, target: str) -> Optional[Dict[str, Any]]:
         """Execution result for a (program, target) pair, if it has been run."""
         cached = self._results.get(self._cache_key(predicted, target))
