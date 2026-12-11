@@ -742,6 +742,7 @@ Validator 可记录候选边数量、边长、方向、中心/端点、相邻面
 | `docs/PHASE5_PLAN.md` | Phase 5（CAD Playbook 与 Curator）的文件级实施方案 |
 | `docs/PHASE6_PLAN.md` | Phase 6（端到端闭环 + 对照基线骨架）的文件级实施方案 |
 | `docs/PHASE7_PLAN.md` | Phase 7（对照实验与消融）的实验矩阵与控制变量 |
+| `docs/DATASET_STRATEGY.md` | 数据集来源与开源数据集调研（UniCAD/Text2CAD/Fusion360/MFCAD++/DeepCAD）、任务形态与经验迁移边界 |
 | `docs/PROGRESS.md` | 每阶段进度、关键发现、待确认事项 |
 | `configs/llm/deepseek_flash_high.json` | 三角色 LLM 配置（模型/温度/思考模式/max_tokens） |
 | `examples/cad/` | 4 个示例任务 + 4 个参考程序 + 无 LLM 端到端演示 |

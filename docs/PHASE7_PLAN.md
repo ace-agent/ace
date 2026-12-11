@@ -53,6 +53,8 @@ B0 摸底（空 playbook、无反思、30 条任务、`test_workers=2`）：
 
 **规模**：目标 50–60 条（train 28–32 / val 10 / test 12–15），每族 6–10 条，且每族有 **参数变体**（同族不同尺寸/位置），用于测「同族迁移」与「跨族迁移」。
 
+**外部有效性（v2b，见 `docs/DATASET_STRATEGY.md`）**：从 UniCAD（CC BY 4.0）或 Text-to-CadQuery（CC BY-NC-SA 4.0）抽 50–100 条，经 `scripts/import_external_tasks.py` 转换（执行参考程序 → 用 inspector 派生约束 → B0 筛选），只用于外部有效性表，不参与主消融；许可与来源必须写入仓库。
+
 **难度筛选（必须做）**：对每条候选任务跑 B0 三次（`eval_only`，1 次调用/条），只保留 B0 通过率 ∈ [0, 2/3] 的任务；目标整体 B0 ≈ 30–50%。通过率 = 1 的任务进「饱和池」，不进基准（但保留用于案例分析）。
 
 **版本管理**：`eval/cad/data/cad_seed_v2_{train,val,test}.jsonl` + `cad_config_v2.json`；v1 保留不动，用于对比与回归。
