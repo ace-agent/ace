@@ -426,21 +426,56 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 7B — 数据筛选与实验矩阵 ⏳ 下一步
+## Phase 7B-1 — 任务筛选器 ✅ 完成（筛选执行待重跑）（2026-12-11）
 
-按 `docs/DATA_PIPELINE.md` §6 的顺序，下一步是：
+### 交付物 `scripts/filter_tasks.py`
 
-1. `scripts/filter_tasks.py`：实现 G2（文本-约束一致性）、G3（去重）、G4（B0 可解性筛选），输出 `data/curated/` 与筛选报告；
-2. 对外部 120 条跑一次完整筛选（约 240 次调用），得到真实可用的外部子集；
-3. `scripts/generate_tasks.py`：程序化生成 200 条（模板 × 参数 × 特征组合，指令含 terse/standard/verbose 三档）；
-4. `scripts/run_experiment.py` + A4 `--grading-mode execution` + 两个消融开关；
-5. 预实验：5 组 × 40 条 × 2 次。
+| 门 | 实现 | 实测（外部 120 条） |
+|---|---|---|
+| **G2 文本-约束一致性** | 解析数字（普通数字 + Text2CAD 的英文拼写数字，如 "zero point one one four nine" → 0.1149）；要求指令中出现 bbox 三边与孔径（相对容差 20%），覆盖率 ≥0.5 | **113/120 保留（94%）** |
+| **G3 去重** | 相同 `reference_program_sha256` 或指令 token Jaccard ≥0.9 | 0 条重复 |
+| **G4 可解性筛选** | 每任务跑 N 次 B0（空 playbook / 无反思），保留通过率 ∈ (0,1) | 已实现 |
+| **G4b 预算可行性** | 统计每次调用的 completion tokens；命中 `max_tokens` 上限的任务判为 `infeasible_budget`（空响应是预算问题，不是能力问题） | 已实现 |
+
+测试：15 个用例（数字解析、覆盖率、去重、阈值、预算门），`pytest tests/cad` → **236 passed**。
+
+### 重要发现：8k 预算把外部数据"变难了"
+
+第一次筛选（`max_tokens=8192`，113 条 × 1 次）结果被预算污染：
+
+| 指标 | 值 |
+|---|---|
+| 通过 | 46/113（40.7%） |
+| `syntax_error` | 59（52%）——**全部是空响应**（`extract_answer` 回退成 "No final answer found"） |
+| 每任务 completion tokens | 中位数 **8192**（即一半调用撞上限） |
+| 按实体数 | 单实体 102 条：49 条撞上限、46 条通过；多实体 11 条：6 条撞上限、**0 条通过** |
+
+用 32k 预算的探针（前 15 条）：**7/15 = 46.7%**，仍有 5 条撞 32768 上限。
+
+结论：
+1. **之前测得的 B0 ≈ 47–50% 是下界**，其中相当部分是预算截断造成的假失败；
+2. 外部数据的真实难度必须用 **32k 预算 + 预算可行性筛选**重测；
+3. 多实体/装配类描述（含 offset/rotation）对当前单实体流水线不合适，建议只保留 **单实体** 子集。
+
+### 变更文件
+
+- 新增：`scripts/filter_tasks.py`、`tests/cad/test_filter_tasks.py`、`configs/llm/deepseek_flash_high_32k.json`
+- 修改：`.gitignore`（`data/curated/`）、`docs/DATA_PIPELINE.md`（G4b）
+
+---
+
+## Phase 7B-2 — 重跑筛选 + 生成器 + 实验矩阵 ⏳ 下一步
+
+1. **重跑筛选（32k）**：外部集先用 `expected_solid_count == 1` 过滤（102 条），用 `--max-tokens 32768 --attempts 2` 跑 G4/G4b；预计保留 30–50 条；
+2. **`scripts/generate_tasks.py`**：程序化生成 ~200 条（模板 × 参数 × 特征组合），指令三档（terse/standard/verbose），GT 由内核计算；
+3. **`scripts/run_experiment.py`** + `--grading-mode execution`（A4）+ 两个消融开关；
+4. **预实验**：5 组 × 40 条 × 2 次。
 
 ---
 
 ## 待确认事项
 
-1. ~~DeepSeek API key / 模型与思考模式~~：已配置并生效。
+1. ~~DeepSeek API key / 模型与思考模式~~：已配置并生效；**外部长任务需 32k 预算**（新 profile）。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享；商用需换 UniCAD（CC BY 4.0，发布待确认）。
-4. **实验预算**：筛选（~240）+ 生成后筛选（~400）+ 预实验（~400）≈ 1000 次调用；全量实验另需 ~1800。
+3. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
+4. **预算**：32k 预算下外部任务单次调用可长达 1–2 分钟，重跑筛选（102 条 × 2）预计 1–2 小时，建议分批/后台执行。

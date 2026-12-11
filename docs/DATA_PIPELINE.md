@@ -62,6 +62,7 @@
 | G2 文本-约束一致性 | 从参考几何派生的关键量（bbox 各轴、主要孔径）必须能在描述数字里找到近似匹配（容差 10–20%）；无数字描述则要求单位/量级一致 | 正则抽数字 + 与 `bbox_size`/`holes.diameter` 对齐 | ~50–70% |
 | G3 去重 | 描述 token Jaccard ≥0.9 或代码 sha 相同 → 去重 | `cadkit.playbook.normalize_tokens/jaccard` | 去 5–15% |
 | G4 可解性 | B0 通过率 ∈ (0, 1)：0% = 不可解/噪声，100% = 饱和 | 每任务 2–3 次 `eval_only` | 保留 ~50–70% |
+| **G4b 预算可行性** | 生成是否命中 `max_tokens`：撞上限 = 预算问题，不是能力问题 | 从 LLM 日志统计 completion tokens 与上限比较 | 外部长任务约 1/3 被剔除 |
 | G5 判分强度 | 约束必须覆盖 Level 2 + Level 3（solid/bbox/volume/holes/through）；建议加 `topology`（面/边数） | `derive_constraints_from_report` + 新增 topology | 100% |
 
 经 G1–G5 后，1 万条外部数据大概只剩 **2–4 千条可用**，再按族/难度抽样到 150 条进入基准。这就是「几万条」不划算的原因：**筛选本身就要花掉几千次调用**。
@@ -106,7 +107,7 @@
 | 1 | ✅ 已完成：validator 加 `topology` 约束（派生 faces + cylinders，不派生 edges），回填到 36 + 120 条 | 0 API |
 | 2 | 写 `scripts/generate_tasks.py`：模板 × 参数 × 特征组合，生成 200 条，GT 由内核测量 | 0 API |
 | 3 | 写 `scripts/filter_tasks.py`：实现 G2–G5，输出 `data/curated/*.jsonl` + 报告 | B0 筛选 200×2 ≈ 400 次 |
-| 4 | 外部 120 条过 G2–G5，保留 ~60–90 条 | 120×2 ≈ 240 次 |
+| 4 | 外部 120 条过 G2–G5：先限制单实体，再用 32k 预算 + G4b 跑两次 | 102×2 ≈ 200 次（32k 预算下单次 1–2 分钟） |
 | 5 | 最终基准：合成 120–150 + 外部 60–90，按族平衡，写 `docs/DATASET.md` | 0 |
 | 6 | Phase 7B 实验（B0–B4 + 消融） | ~400–600 次 |
 
