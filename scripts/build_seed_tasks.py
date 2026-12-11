@@ -27,6 +27,7 @@ if str(REPO_ROOT) not in sys.path:
 
 import cadquery as cq  # noqa: E402
 
+from cadkit.features import derive_constraints_from_report  # noqa: E402
 from cadkit.geometry_inspector import inspect_workplane  # noqa: E402
 from cadkit.sandbox import check_program_source  # noqa: E402
 
@@ -317,6 +318,67 @@ TASKS = [
         '    .hole(3)\n'
         ')\n',
     ),
+    # -- harder families (Phase 7A: shell / loft / multi-body / interaction) --
+    (
+        "cad-seed-031", "train", "shell", "hard", ["shell", "hollow"],
+        "Create a 60 x 40 x 20 mm block centred at the origin and hollow it out from "
+        "the top face with a uniform 2 mm wall, leaving the top open (a tray).",
+        CENTRE,
+        'import cadquery as cq\n\n'
+        'result = cq.Workplane("XY").box(60, 40, 20).faces(">Z").shell(-2)\n',
+    ),
+    (
+        "cad-seed-032", "train", "shell", "hard", ["pocket", "thin_wall"],
+        "Create a 60 x 40 x 10 mm block centred at the origin and cut a 56 x 36 mm "
+        "pocket 8 mm deep into the top face, leaving 2 mm walls and a 2 mm floor.",
+        CENTRE,
+        f'import cadquery as cq\n\nresult = {BOX}.faces(">Z").workplane().rect(56, 36).cutBlind(-8)\n',
+    ),
+    (
+        "cad-seed-033", "val", "loft", "hard", ["loft", "frustum"],
+        "Create a conical frustum 10 mm tall: a circular bottom section of diameter "
+        "20 mm at Z=0 and a circular top section of diameter 40 mm at Z=10, lofted "
+        "between the two.",
+        BASE,
+        'import cadquery as cq\n\n'
+        'result = (\n'
+        '    cq.Workplane("XY").circle(10)\n'
+        '    .workplane(offset=10).circle(20)\n'
+        '    .loft()\n'
+        ')\n',
+    ),
+    (
+        "cad-seed-034", "train", "multi_body", "hard", ["multi_body", "two_solids"],
+        "Create two separate 20 x 20 x 10 mm blocks in the same part: one centred at "
+        "the origin and one centred at (40, 0, 0). They must remain two distinct "
+        "solids, not merged.",
+        CENTRE,
+        'import cadquery as cq\n\n'
+        'result = (\n'
+        '    cq.Workplane("XY").box(20, 20, 10)\n'
+        '    .union(cq.Workplane("XY").center(40, 0).box(20, 20, 10))\n'
+        ')\n',
+    ),
+    (
+        "cad-seed-035", "val", "interaction", "hard", ["fillet", "hole", "order"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, first drill a 6 mm "
+        "through hole at the centre of the top face, then fillet the four vertical "
+        "edges with radius 3 mm (in that order).",
+        CENTRE,
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().hole(6)\n'
+        'result = result.edges("|Z").fillet(3)\n',
+    ),
+    (
+        "cad-seed-036", "test", "interaction", "hard", ["slot", "hole", "intersection"],
+        "Create a 60 x 40 x 10 mm block centred at the origin, cut a 30 x 8 mm slot "
+        "through the whole thickness along the X axis, then drill a 4 mm diameter "
+        "through hole at (15, 0) mm - the hole touches the slot end.",
+        CENTRE,
+        'import cadquery as cq\n\n'
+        f'result = {BOX}.faces(">Z").workplane().slot2D(30, 8).cutThruAll()\n'
+        'result = result.faces(">Z").workplane().center(15, 0).hole(4)\n',
+    ),
 ]
 
 
@@ -338,20 +400,28 @@ def build_task(spec):
     if shape["is_null"] or not shape["is_valid"]:
         raise ValueError(f"{task_id}: reference geometry is null or invalid")
 
+    # Level 3 constraints are *derived from the reference geometry*, never typed
+    # in: hole count/diameter/positions, through/blind, and (for shelled parts)
+    # wall thickness. This is what makes the benchmark able to see a hole that
+    # was built in the wrong place.
+    derived = derive_constraints_from_report(report, include_wall_thickness=family == "shell")
+    constraints = {
+        "expected_solid_count": shape["solid_count"],
+        "bbox_size": {
+            "x": round(shape["bbox_size"][0], 6),
+            "y": round(shape["bbox_size"][1], 6),
+            "z": round(shape["bbox_size"][2], 6),
+        },
+        "volume": {"target": round(shape["volume"], 6)},
+    }
+    constraints.update(derived)
+
     return {
         "task_id": task_id,
         "instruction": instruction,
         "units": "mm",
         "coordinate_system": coord,
-        "constraints": {
-            "expected_solid_count": shape["solid_count"],
-            "bbox_size": {
-                "x": round(shape["bbox_size"][0], 6),
-                "y": round(shape["bbox_size"][1], 6),
-                "z": round(shape["bbox_size"][2], 6),
-            },
-            "volume": {"target": round(shape["volume"], 6)},
-        },
+        "constraints": constraints,
         "tolerances": {"length": 0.01, "volume_rel": 0.001},
         "output_format": "step",
         "metadata": {
@@ -361,9 +431,11 @@ def build_task(spec):
             "split": split,
             "source": "programmatic_reference",
             "license": "CC0-1.0",
+            "constraints_derived": sorted(derived),
             "ground_truth_method": (
                 f"cadquery {cq.__version__} / OCP kernel: reference program executed "
-                "and measured by cadkit.geometry_inspector"
+                "and measured by cadkit.geometry_inspector; Level 3 constraints derived "
+                "by cadkit.features"
             ),
             # Private (underscore) metadata is never sent to the model: face/edge
             # counts would leak the expected answer into the prompt.

@@ -9,12 +9,16 @@ Phase 3/4 without changing consumers.
 
 from __future__ import annotations
 
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Sequence
+
+from .features import canonical_position, concave_cylinders, is_through, min_opposing_plane_distance
 
 __all__ = ["validate", "DEFAULT_VOLUME_REL_TOLERANCE"]
 
 
 DEFAULT_VOLUME_REL_TOLERANCE = 1e-6
+DEFAULT_HOLE_TOLERANCE = 0.1
+DEFAULT_DIAMETER_TOLERANCE = 0.05
 
 
 def _check(
@@ -123,5 +127,132 @@ def validate(report: Dict[str, Any], spec: Optional[Dict[str, Any]] = None) -> D
             _check("volume", passed, expected, actual, rel_tolerance)
         )
 
+    holes_spec = spec.get("holes")
+    if holes_spec:
+        checks.extend(_check_holes(report, holes_spec))
+
+    through_spec = spec.get("through_all")
+    if isinstance(through_spec, bool):
+        checks.append(
+            _check_through_all(
+                report, through_spec, float(spec.get("hole_tolerance", DEFAULT_HOLE_TOLERANCE))
+            )
+        )
+
+    wall_spec = spec.get("wall_thickness")
+    if wall_spec:
+        checks.append(_check_wall_thickness(report, wall_spec))
+
     failed = [check["name"] for check in checks if not check["passed"]]
     return {"passed": not failed, "checks": checks, "failed_checks": failed}
+
+
+# ---------------------------------------------------------------------------
+# Level 3: feature-level checks
+# ---------------------------------------------------------------------------
+def _position_distance(left: Sequence[float], right: Sequence[float]) -> float:
+    return sum((a - b) ** 2 for a, b in zip(left, right)) ** 0.5
+
+
+def _match_positions(
+    expected: Sequence[Sequence[float]],
+    actual: Sequence[Sequence[float]],
+    tolerance: float,
+) -> tuple[bool, Optional[str]]:
+    """Greedy nearest-neighbour matching of expected vs measured hole centres."""
+    if len(expected) != len(actual):
+        return False, f"{len(actual)} hole(s) measured, {len(expected)} expected"
+    remaining = list(actual)
+    for wanted in expected:
+        if not remaining:
+            return False, "not enough holes to match"
+        best = min(remaining, key=lambda point: _position_distance(wanted, point))
+        distance = _position_distance(wanted, best)
+        if distance > tolerance:
+            return False, f"nearest hole {best} is {distance:.3f} away (tolerance {tolerance})"
+        remaining.remove(best)
+    return True, None
+
+
+def _hole_groups(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    groups = spec.get("groups")
+    if isinstance(groups, list) and groups:
+        return [group for group in groups if isinstance(group, dict)]
+    return [spec]
+
+
+def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Compare concave cylindrical faces against the expected hole specification."""
+    tolerance = float(spec.get("tolerance", DEFAULT_HOLE_TOLERANCE))
+    diameter_tolerance = float(spec.get("diameter_tolerance", DEFAULT_DIAMETER_TOLERANCE))
+    measured = concave_cylinders(report)
+    groups = _hole_groups(spec)
+    multiple = len(groups) > 1
+    checks: List[Dict[str, Any]] = []
+
+    for index, group in enumerate(groups):
+        prefix = f"holes[{index}]" if multiple else "holes"
+        expected_diameter = float(group.get("diameter", 0.0))
+        expected_count = int(group.get("count", 0))
+        expected_positions = group.get("positions") or []
+        expected_through = group.get("through")
+
+        matching = [
+            cylinder
+            for cylinder in measured
+            if abs(2.0 * float(cylinder["radius"]) - expected_diameter) <= diameter_tolerance
+        ]
+        measured_diameters = sorted({round(2.0 * float(c["radius"]), 6) for c in measured})
+
+        checks.append(
+            _check(
+                f"{prefix}.diameter",
+                bool(matching) or expected_count == 0,
+                expected_diameter,
+                measured_diameters,
+                diameter_tolerance,
+            )
+        )
+        checks.append(
+            _check(f"{prefix}.count", len(matching) == expected_count, expected_count, len(matching), 0)
+        )
+
+        actual_positions = [
+            canonical_position(report, c["axis_location"], c["axis_direction"]) for c in matching
+        ]
+        if expected_positions:
+            matched, reason = _match_positions(expected_positions, actual_positions, tolerance)
+            checks.append(
+                _check(f"{prefix}.positions", matched, expected_positions, actual_positions, tolerance)
+            )
+            if not matched:
+                checks[-1]["note"] = reason
+        else:
+            checks.append(
+                _check(f"{prefix}.positions", True, [], actual_positions, tolerance)
+            )
+
+        if isinstance(expected_through, bool):
+            flags = [is_through(report, cylinder, tolerance) for cylinder in matching]
+            matched = bool(matching) and all(flag is expected_through for flag in flags)
+            checks.append(
+                _check(f"{prefix}.through", matched, expected_through, flags, tolerance)
+            )
+
+    return checks
+
+
+def _check_through_all(report: Dict[str, Any], expected: bool, tolerance: float) -> Dict[str, Any]:
+    measured = concave_cylinders(report)
+    flags = [is_through(report, cylinder, tolerance) for cylinder in measured]
+    passed = bool(measured) and all(flag is expected for flag in flags)
+    return _check("through_all", passed, expected, flags, tolerance)
+
+
+def _check_wall_thickness(report: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
+    expected = float(spec.get("target", 0.0))
+    tolerance = float(spec.get("tolerance", DEFAULT_HOLE_TOLERANCE))
+    measured = min_opposing_plane_distance(report)
+    if measured is None:
+        return _check("wall_thickness", False, expected, None, tolerance)
+    return _check("wall_thickness", abs(measured - expected) <= tolerance, expected, measured, tolerance)

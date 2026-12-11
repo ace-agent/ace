@@ -6,3 +6,7 @@ __pycache__/
 results/
 .pytest_cache/
 .scratch/
+
+data/external/
+eval/cad/data/external_t2cq_*.jsonl
+eval/cad/data/cad_all.jsonl

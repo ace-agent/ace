@@ -340,15 +340,63 @@ Reflector 输出（节选）：
 
 ---
 
-## Phase 7 — 对照实验与消融 ⏳ 下一步
+## Phase 7A — Level 3 判分 + 外部数据集导入 ✅ 完成（2026-12-11）
 
-详细方案见 `docs/PHASE7_PLAN.md`：B0–B4 五组 + 4 组消融（A1 无证据、A2 无 applicability、A3 无去重/淘汰、A4 只用执行状态判分）、`scripts/run_experiment.py`（矩阵执行 + `--resume` + 聚合）、`docs/RESULTS.md`（只从产物生成）。
-**新增前置（由 Phase 6.5 得出）**：先做 Level 3 判分与 `cad_seed_v2` 数据集，再做实验。
+### 7A.1 Level 3 判分（`cadkit/features.py` + 扩展的 `geometry_inspector`）
+
+| 能力 | 实现 |
+|---|---|
+| 圆柱面凹凸分类 | `BRepAdaptor_Surface` 法向 · 径向方向 + 面朝向 → `convexity: concave/convex`（半径相同也能区分孔与圆角） |
+| 轴向范围 | 面顶点投影到轴向（全局投影，便于同轴合并） |
+| 通/盲孔判定 | `BRepClass3d_SolidClassifier` 在孔两端外 0.2 mm 取点分类；**不再**与全局 bbox 比较（台阶件会误判） |
+| 孔规格派生 | 按半径分组 → 数量/直径/位置（轴线与 bbox 中心最近点）/通盲；多直径输出 `groups` |
+| 平面清单 | 有向平面（法向/偏置/面积）→ 壁厚 = 对向平行面最小距离 |
+| 新约束 | `holes`、`through_all`、`wall_thickness`（带容差与逐项 check） |
+
+**关键回归**：4 个孔从 (±20,±12) 移到 (±10,±5)，体积/包围盒完全相同，以前 PASS，现在 `holes.positions` FAIL。
+
+### 7A.2 数据集
+
+- `build_seed_tasks.py` 现在**从参考几何派生** `holes`/`through_all`/`wall_thickness`（不是手写）。
+- 扩到 **36 条（18/9/9）**，新增 4 个更难族：`shell`（抽壳/薄壁）、`loft`（圆台）、`multi_body`（双实体）、`interaction`（孔切槽端、先孔后圆角）。
+
+### 7A.3 外部数据集（Text-to-CadQuery）
+
+| 项目 | 结果 |
+|---|---|
+| 来源 | `ricemonster/Text-to-CadQuery`（HF，175,764 条 description + CadQuery code，确定性 cad_vec→CadQuery），CC BY-NC-SA 4.0 |
+| 下载 | Python `urllib` + `Range` 取 4 MB 切片（3,402 条）；PowerShell `Invoke-WebRequest` 直连 TLS 失败 |
+| 导入器 | `scripts/import_external_tasks.py`：清洗代码 → 子进程执行 → 从参考几何派生约束 → JSONL（记录 source/license/sha，不存代码） |
+| 结果 | **120 条全部导入**（109 单实体 / 9 双实体 / 2 三实体；45 条含孔） |
+| 单位坑 | 外部模型归一化到 ~1 单位、描述用「米」→ `--units m` + 0.001 级公差 |
+| 落盘 | 原始下载与派生 JSONL 均不进仓库（NC 许可 + 可重生成），只提交导入器与配置 |
+
+### 7A.4 难度对比（最重要）
+
+| 数据集 | B0（空 playbook、无反思）通过率 |
+|---|---|
+| 自建 36 条 | **35/36 ≈ 97.2%**（唯一失败是随机 `syntax_error`） |
+| 外部 30 条抽样 | **14/30 ≈ 46.7%** |
+
+结论：**外部数据才有实验需要的区分度**；自建集作为「同族迁移」训练侧与回归集。
+
+### 变更文件
+
+- 新增：`cadkit/features.py`、`scripts/import_external_tasks.py`、`eval/cad/data/external_config.json`、`tests/cad/{test_features,test_import_external}.py`
+- 修改：`cadkit/{geometry_inspector,validator}.py`、`scripts/build_seed_tasks.py`、`.gitignore`
+- `pytest tests/cad` → **215 passed in 57.01s**
+
+---
+
+## Phase 7B — 对照实验与消融 ⏳ 下一步
+
+详细方案见 `docs/PHASE7_PLAN.md`。基线与数据集判断已更新：主实验用**外部 120 条**（B0 ≈ 47%），自建 36 条作为适应集与同族迁移对照。下一步：`scripts/run_experiment.py`（B0–B4 × 外部集 × 3 次 + 消融 + 聚合）、`--grading-mode execution`（A4）、`docs/RESULTS.md`。
 
 ---
 
 ## 待确认事项
 
-1. ~~DeepSeek API key~~ / ~~模型与思考模式~~：已配置，`extra_body` 实测到达 API。
+1. ~~DeepSeek API key / 模型与思考模式~~：已配置并生效。
 2. **是否补配 `upstream`**：`git remote add upstream https://github.com/ace-agent/ace.git`（需要网络）。
-3. **实验预算**：Phase 7 预计 500–900 次 LLM 调用（8 测试任务 × 3 次 × 5 组 + 消融）。需要确认可接受的预算与是否分批跑。
+3. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享；商用需换 UniCAD（CC BY 4.0，发布待确认）。
+4. **实验预算**：B0–B4 × 120 任务 × 3 次 ≈ 1800+ 次调用；建议先跑 40 条 × 2 次预实验再决定是否全量。

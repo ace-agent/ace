@@ -103,9 +103,9 @@ def test_seed_dataset_splits_cover_expected_ids():
         rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line]
         ids[split] = {row["task_id"] for row in rows}
 
-    assert len(ids["train"]) == 15
-    assert len(ids["val"]) == 7
-    assert len(ids["test"]) == 8
+    assert len(ids["train"]) == 18
+    assert len(ids["val"]) == 9
+    assert len(ids["test"]) == 9
     assert not (ids["train"] & ids["test"])
     assert not (ids["train"] & ids["val"])
 
@@ -204,7 +204,7 @@ def test_unknown_feedback_mode_is_rejected(cad_workdir):
         DataProcessor(task_name="x", run_root=str(cad_workdir), feedback_mode="bogus")
 
 
-def test_dataset_splits_are_15_7_8_and_families_are_tagged():
+def test_dataset_splits_and_families_are_tagged():
     config = json.loads(DATA_CONFIG.read_text(encoding="utf-8"))["cad_seed"]
 
     counts = {}
@@ -216,5 +216,5 @@ def test_dataset_splits_are_15_7_8_and_families_are_tagged():
         for row in rows:
             families.add(row["metadata"]["family"])
 
-    assert counts == {"train": 15, "val": 7, "test": 8}
-    assert {"basic", "hole", "fillet", "cut", "combo"} <= families
+    assert counts == {"train": 18, "val": 9, "test": 9}
+    assert {"basic", "hole", "fillet", "cut", "combo", "shell", "loft", "multi_body", "interaction"} <= families

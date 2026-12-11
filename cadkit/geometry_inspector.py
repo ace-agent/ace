@@ -18,22 +18,28 @@ from typing import Any, Dict, List, Optional
 
 import cadquery as cq
 import OCP
+from OCP.BRep import BRep_Tool
 from OCP.BRepAdaptor import BRepAdaptor_Curve, BRepAdaptor_Surface
 from OCP.BRepBndLib import BRepBndLib
 from OCP.BRepCheck import BRepCheck_Analyzer
+from OCP.BRepClass3d import BRepClass3d_SolidClassifier
 from OCP.BRepGProp import BRepGProp
+from OCP.BRepTools import BRepTools
 from OCP.Bnd import Bnd_Box
 from OCP.GProp import GProp_GProps
 from OCP.TopAbs import (
     TopAbs_EDGE,
     TopAbs_FACE,
+    TopAbs_IN,
+    TopAbs_REVERSED,
     TopAbs_SHELL,
     TopAbs_SOLID,
     TopAbs_VERTEX,
 )
-from OCP.TopExp import TopExp
+from OCP.TopExp import TopExp, TopExp_Explorer
 from OCP.TopTools import TopTools_IndexedMapOfShape
 from OCP.TopoDS import TopoDS
+from OCP.gp import gp_Pnt, gp_Vec
 
 __all__ = [
     "inspect",
@@ -154,10 +160,17 @@ def _curve_histogram(shape: TopoDS.Shape) -> Dict[str, int]:
 
 
 def _cylinders(shape: TopoDS.Shape) -> List[Dict[str, Any]]:
-    """Describe every cylindrical face: radius, axis direction and axis point.
+    """Describe every cylindrical face: radius, axis, axial span, convexity.
 
-    This is kernel-derived evidence for hole/boss checks, not a hole detector:
-    a through hole shows up as one cylindrical face with radius = d / 2.
+    This is kernel-derived evidence for hole/boss/fillet checks, not a feature
+    recogniser. Two facts matter for Level 3 grading:
+
+    * ``axial_min`` / ``axial_max`` - the face's extent projected on its axis,
+      which distinguishes a through hole from a blind one;
+    * ``convexity`` - ``concave`` when the face normal points towards the axis
+      (a hole wall), ``convex`` when it points away (a fillet or a boss).
+      Radius alone cannot tell them apart: a 3 mm fillet and a 6 mm hole both
+      produce radius-3 cylindrical faces.
     """
     out: List[Dict[str, Any]] = []
     mapping = TopTools_IndexedMapOfShape()
@@ -171,19 +184,180 @@ def _cylinders(shape: TopoDS.Shape) -> List[Dict[str, Any]]:
         axis = cylinder.Axis()
         direction = axis.Direction()
         location = axis.Location()
+        axis_dir = [float(direction.X()), float(direction.Y()), float(direction.Z())]
+        axis_loc = [float(location.X()), float(location.Y()), float(location.Z())]
+
+        axial_values = _axial_extent(face, axis_dir)
         out.append(
             {
                 "radius": float(cylinder.Radius()),
-                "axis_direction": [
-                    float(direction.X()),
-                    float(direction.Y()),
-                    float(direction.Z()),
-                ],
-                "axis_location": [
-                    float(location.X()),
-                    float(location.Y()),
-                    float(location.Z()),
-                ],
+                "axis_direction": axis_dir,
+                "axis_location": axis_loc,
+                "axial_min": axial_values[0],
+                "axial_max": axial_values[1],
+                "convexity": _cylindrical_convexity(face, adaptor, axis_loc, axis_dir),
+            }
+        )
+
+    # A hole is "through" when the axis is outside the material at both ends of
+    # the face. Point classification is more reliable than comparing against the
+    # global bounding box: a hole through a thin region of a stepped part can
+    # reach both ends without touching the part's overall bbox.
+    classifiers = _solid_classifiers(shape)
+    if classifiers:
+        for cylinder in out:
+            cylinder["is_through"] = _through_by_classification(cylinder, classifiers)
+    return out
+
+
+def _solid_classifiers(shape: TopoDS.Shape) -> List[Any]:
+    """One point classifier per solid (compound-safe)."""
+    classifiers: List[Any] = []
+    mapping = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_SOLID, mapping)
+    for index in range(1, mapping.Extent() + 1):
+        try:
+            classifiers.append(BRepClass3d_SolidClassifier(TopoDS.Solid_s(mapping.FindKey(index))))
+        except Exception:  # pragma: no cover - defensive
+            continue
+    return classifiers
+
+
+def _point_inside(classifiers: List[Any], point: gp_Pnt) -> Optional[bool]:
+    for classifier in classifiers:
+        try:
+            classifier.Perform(point, 1e-6)
+            if classifier.State() == TopAbs_IN:
+                return True
+        except Exception:  # pragma: no cover - defensive
+            return None
+    return False
+
+
+def _through_by_classification(
+    cylinder: Dict[str, Any], classifiers: List[Any], probe: float = 0.2
+) -> Optional[bool]:
+    axial_min = cylinder.get("axial_min")
+    axial_max = cylinder.get("axial_max")
+    if axial_min is None or axial_max is None:
+        return None
+
+    axis_dir = cylinder["axis_direction"]
+    location = cylinder["axis_location"]
+    base_t = (
+        location[0] * axis_dir[0] + location[1] * axis_dir[1] + location[2] * axis_dir[2]
+    )
+
+    def _point_at(t: float) -> gp_Pnt:
+        return gp_Pnt(
+            location[0] + (t - base_t) * axis_dir[0],
+            location[1] + (t - base_t) * axis_dir[1],
+            location[2] + (t - base_t) * axis_dir[2],
+        )
+
+    low = _point_inside(classifiers, _point_at(axial_min - probe))
+    high = _point_inside(classifiers, _point_at(axial_max + probe))
+    if low is None or high is None:
+        return None
+    return (low is False) and (high is False)
+
+
+def _axial_extent(face: TopoDS.Shape, axis_dir: List[float]) -> List[Optional[float]]:
+    """Project the face's vertices on the axis direction (global origin).
+
+    Absolute projections (not relative to the axis location) so that several
+    coaxial cylindrical faces - e.g. a counterbore - can be merged to decide
+    whether the hole goes through the part.
+    """
+    projections: List[float] = []
+    explorer = TopExp_Explorer(face, TopAbs_VERTEX)
+    while explorer.More():
+        point = BRep_Tool.Pnt_s(TopoDS.Vertex_s(explorer.Current()))
+        projections.append(
+            point.X() * axis_dir[0] + point.Y() * axis_dir[1] + point.Z() * axis_dir[2]
+        )
+        explorer.Next()
+    if not projections:
+        return [None, None]
+    return [float(min(projections)), float(max(projections))]
+
+
+def _cylindrical_convexity(
+    face: TopoDS.Shape,
+    adaptor: BRepAdaptor_Surface,
+    axis_loc: List[float],
+    axis_dir: List[float],
+) -> str:
+    """``concave`` for a hole wall (normal towards axis), else ``convex``.
+
+    Uses the surface normal at the middle of the face's UV domain. If anything
+    fails the face is reported as ``unknown`` instead of guessing.
+    """
+    try:
+        u1, u2, v1, v2 = BRepTools.UVBounds_s(face)
+        u_mid = (u1 + u2) / 2.0
+        v_mid = (v1 + v2) / 2.0
+        point = adaptor.Value(u_mid, v_mid)
+
+        # radial direction from the axis to the surface point
+        offset = gp_Vec(gp_Pnt(*axis_loc), point)
+        axis_vec = gp_Vec(*axis_dir)
+        radial = offset.Subtracted(axis_vec.Multiplied(offset.Dot(axis_vec)))
+
+        du = adaptor.DN(u_mid, v_mid, 1, 0)
+        dv = adaptor.DN(u_mid, v_mid, 0, 1)
+        normal = du.Crossed(dv)
+        if normal.Magnitude() < 1e-12 or radial.Magnitude() < 1e-12:
+            return "unknown"
+
+        sign = normal.Dot(radial)
+        if face.Orientation() == TopAbs_REVERSED:
+            sign = -sign
+        return "concave" if sign < 0 else "convex"
+    except Exception:  # pragma: no cover - defensive, kernel edge cases
+        return "unknown"
+
+
+def _planes(shape: TopoDS.Shape) -> List[Dict[str, Any]]:
+    """Planar faces as oriented planes: unit normal, signed offset, area.
+
+    A plane is ``n . p = d`` with ``n`` pointing out of the material, so two
+    opposing faces satisfy ``n_j = -n_i`` and their distance is ``|d_i + d_j|``.
+    """
+    out: List[Dict[str, Any]] = []
+    mapping = TopTools_IndexedMapOfShape()
+    TopExp.MapShapes_s(shape, TopAbs_FACE, mapping)
+    for index in range(1, mapping.Extent() + 1):
+        face = TopoDS.Face_s(mapping.FindKey(index))
+        adaptor = BRepAdaptor_Surface(face)
+        if _enum_name(adaptor.GetType()) != "GeomAbs_Plane":
+            continue
+        try:
+            u1, u2, v1, v2 = BRepTools.UVBounds_s(face)
+            point = adaptor.Value((u1 + u2) / 2.0, (v1 + v2) / 2.0)
+            du = adaptor.DN((u1 + u2) / 2.0, (v1 + v2) / 2.0, 1, 0)
+            dv = adaptor.DN((u1 + u2) / 2.0, (v1 + v2) / 2.0, 0, 1)
+            normal = du.Crossed(dv)
+            if normal.Magnitude() < 1e-12:
+                continue
+            normal.Normalize()
+            if face.Orientation() == TopAbs_REVERSED:
+                normal.Reverse()
+            d = (
+                normal.X() * point.X()
+                + normal.Y() * point.Y()
+                + normal.Z() * point.Z()
+            )
+        except Exception:  # pragma: no cover - defensive
+            continue
+
+        props = GProp_GProps()
+        BRepGProp.SurfaceProperties_s(face, props)
+        out.append(
+            {
+                "normal": [float(normal.X()), float(normal.Y()), float(normal.Z())],
+                "offset": float(d),
+                "area": float(props.Mass()),
             }
         )
     return out
@@ -245,6 +419,7 @@ def _empty_report(units: str) -> Dict[str, Any]:
             "faces_by_surface_type": {},
             "edges_by_curve_type": {},
             "cylinders": [],
+            "planes": [],
         },
     }
 
@@ -283,6 +458,7 @@ def _build_report(shape: TopoDS.Shape, units: str) -> Dict[str, Any]:
             "faces_by_surface_type": _surface_histogram(shape),
             "edges_by_curve_type": _curve_histogram(shape),
             "cylinders": _cylinders(shape),
+            "planes": _planes(shape),
         },
     }
 

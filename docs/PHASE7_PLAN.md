@@ -5,71 +5,65 @@
 
 ---
 
-## 0. 前置测量（2026-12-11 已完成，结论改变了计划）
+## 0. 前置测量（2026-12-11 完成）
 
-B0 摸底（空 playbook、无反思、30 条任务、`test_workers=2`）：
+| 测量 | 结果 | 结论 |
+|---|---|---|
+| B0 × 自建 30 条 | 29/30 = 96.7% | 合成集饱和 |
+| 判分探针（孔位移） | 同体积同 bbox → 原判分 PASS | 判分维度不足 |
+| B0 × 自建 36 条（已加 Level 3 判分与新族） | 35/36 = 97.2% | 仍饱和 |
+| B0 × 外部 Text-to-CadQuery 30 条 | **14/30 = 46.7%** | **外部集有实验需要的区分度** |
 
-| 项目 | 结果 |
+因此：
+
+1. 主实验数据集改为**外部 120 条**（`eval/cad/data/external_t2cq_120.jsonl`，`external_config.json`，单位 m）；
+2. 自建 36 条保留为**适应集**（offline 训练的 train/val）与「同族迁移」对照；
+3. Level 3 判分（holes / through_all / wall_thickness）已实现并接入 validator。
+
+## 0.1 Phase 7A：已完成（详见 docs/PROGRESS.md）
+
+已在 `cadkit/validator.py` 增加可从 B-Rep 确定性计算的约束（证据来自 `cadkit/geometry_inspector` 的圆柱/平面输出）：
+
+| 约束 | 状态 | 判定依据 |
+|---|---|---|
+| `holes` | 已实现 | 圆柱面凹凸分类（法向 vs 径向）→ 按半径分组 → 数量/直径/位置/通盲 |
+| `through_all` | 已实现 | `BRepClass3d_SolidClassifier` 在孔两端外取点，均在外才算通 |
+| `wall_thickness` | 已实现（近似） | 对向平行平面距离；只对壳类零件派生 |
+| `coaxial` | 未做 | 当前用位置/轴向等价检查代替 |
+| `slot_orientation` | 未做 | 槽端两圆柱位置 + 侧平面法向 |
+
+## 0.2 Phase 7A：数据集（已完成 36 条合成 + 120 条外部）
+
+**合成集**（`cad_seed`，18/9/9）：在原有 30 条上新增 4 个更难族 `shell`（抽壳/薄壁）、`loft`（圆台）、`multi_body`（双实体）、`interaction`（孔与槽相切、先孔后圆角）。所有约束由参考几何派生。
+
+| 计划中的族 | 状态 |
 |---|---|
-| 总体 | **29/30 = 96.7%**（唯一失败 `cad-seed-026` 为 `syntax_error`） |
-| 按族 | basic 6/6、hole 7/8、fillet 5/5、cut 5/5、combo 5/5、boss 1/1 |
-| 判分探针 | `cad-seed-005` 的 4 个孔从 (±20,±12) 移到 (±10,±5)：**同体积同包围盒 → PASS** |
+| `shell` / `loft` / `multi_body` / `interaction` | 已加入 |
+| `revolve` / `sweep` | 未加入：参考程序在当前 CadQuery 版本下产出退化实体（体积 0 / 负体积），需先修程序 |
+| `tight_tol` | 暂缓（模型调用精确内核，收紧公差不能制造难度） |
 
-结论：
+**外部集**（`cad_ext`）：`ricemonster/Text-to-CadQuery` 的 4 MB 切片 → `scripts/import_external_tasks.py` 导入 120 条（109 单实体 / 9 双实体 / 2 三实体，45 条含孔），约束由参考程序派生，单位 m。
 
-1. **当前数据集饱和**，所有对照组会落在 ~97%，无区分度；
-2. **判分维度不足**：孔位、槽方向、通盲等语义错误无法被判出，这既高估 B0，也会让 Reflector 学到错误经验。
+**难度实测**：合成 36 条 B0 = 97.2%（饱和）；外部 30 条 B0 = 46.7%（可用）。因此 7B 主实验用外部集，合成集作适应集与同族迁移对照。
 
-因此把 Phase 7 拆成 **7A（判分与数据集升级）** 与 **7B（实验矩阵）** 两段。
+**筛选**：7B 前对外部 120 条跑一次 B0 三次筛选，剔除通过率 = 1 的饱和样本（成本约 360 次调用，可分批）。
 
-## 0.1 Phase 7A：Level 3 判分
-
-在 `cadkit/validator.py` 增加可从 B-Rep 确定性计算的约束（全部由 `cadkit.geometry_inspector` 的圆柱/平面证据推导）：
-
-| 约束 | 定义 | 判定依据 |
-|---|---|---|
-| `holes` | `{"count": n, "diameter": d, "positions": [[x,y], ...], "tolerance": t}` | 按半径聚类圆柱面 → 数量、半径、轴线位置（投影到法向平面） |
-| `through_all` | bool | 圆柱面轴向范围覆盖整个 bbox 沿该轴长度 |
-| `wall_thickness` | `{"target": t, "tolerance": t}` | 平行平面面距（或圆柱内外半径差） |
-| `coaxial` | `[[axis_id_a, axis_id_b], ...]` | 圆柱轴线共线判定（方向平行 + 线上距离） |
-| `slot_orientation` | `{"axis": "x"/"y", "width": w}` | 槽侧平面法向 + 两圆柱端面半径 |
-
-实现要点：`geometry_inspector` 需要额外输出 `cylinders[].axis_location`（已有）与 `radial_extent`（沿轴的最小/最大参数），以及面邻接。先做 `holes` + `through_all` + `wall_thickness` 三项即可覆盖大多数任务。
-
-## 0.2 Phase 7A：`cad_seed_v2` 数据集
-
-**设计原则**：难度来自「多个约束同时成立」与「需要正确操作顺序」，而不是数值更大。
-
-| 族 | 新增内容 | 为什么难 |
-|---|---|---|
-| `shell` | 抽壳成空心盒（`shell`） | 壁厚与开口面选择易错 |
-| `revolve` | 旋转体（`revolve`） + 轴向孔 | 草图平面/轴线选择 |
-| `sweep` | 沿路径扫掠的端部圆角杆 | 路径与 profile 平面关系 |
-| `loft` | 两截面放样 | 截面匹配与方向 |
-| `multi_hole` | 孔阵列 + 不同孔径/沉头混排 | 先布尔后孔的次序 |
-| `interaction` | 槽与孔相交、圆角与孔相切 | 特征交互导致内核失败 |
-| `multi_body` | 2 个实体 + 相对位置约束 | 实体计数与相对定位 |
-| `tight_tol` | 曲面特征 + 体积容差 1e-5 | 近似误差会被判错 |
-
-**规模**：目标 50–60 条（train 28–32 / val 10 / test 12–15），每族 6–10 条，且每族有 **参数变体**（同族不同尺寸/位置），用于测「同族迁移」与「跨族迁移」。
-
-**外部有效性（v2b，见 `docs/DATASET_STRATEGY.md`）**：从 UniCAD（CC BY 4.0）或 Text-to-CadQuery（CC BY-NC-SA 4.0）抽 50–100 条，经 `scripts/import_external_tasks.py` 转换（执行参考程序 → 用 inspector 派生约束 → B0 筛选），只用于外部有效性表，不参与主消融；许可与来源必须写入仓库。
-
-**难度筛选（必须做）**：对每条候选任务跑 B0 三次（`eval_only`，1 次调用/条），只保留 B0 通过率 ∈ [0, 2/3] 的任务；目标整体 B0 ≈ 30–50%。通过率 = 1 的任务进「饱和池」，不进基准（但保留用于案例分析）。
-
-**版本管理**：`eval/cad/data/cad_seed_v2_{train,val,test}.jsonl` + `cad_config_v2.json`；v1 保留不动，用于对比与回归。
+**版本管理**：合成集保持 `cad_seed`；外部集 `external_config.json`；两者用 `--data_config` 切换。
 
 ## 0.3 成本估计
 
-| 步骤 | LLM 调用 |
+| 步骤 | 状态 / LLM 调用 |
 |---|---|
-| Level 3 判分实现 | 0（纯代码） |
-| 数据集构建（参考程序跑 GT） | 0（本地内核） |
-| B0 难度筛选（60 条 × 3 次） | ~180 |
-| Phase 7B 完整矩阵（5 组 × 12 测试 × 3 次） | ~600–900 |
-| 消融 4 组 × 12 × 1 次 | ~200 |
+| Level 3 判分实现 | 已完成，0 |
+| 合成数据集（36 条） | 已完成，0（本地内核算 GT） |
+| 外部数据集导入（120 条） | 已完成，0（本地执行参考程序） |
+| B0 摸底（36 合成 + 30 外部） | 已完成，66 |
+| 7B-0 外部集难度筛选（120 × 3） | 待做，~360 |
+| 7B-1 预实验（5 组 × 40 × 2） | 待做，~400 |
+| 7B-2 全量（5 组 × 120 × 3） | 可选，~1800 |
+| 消融（4 组 × 40 × 1） | 待做，~160 |
 
-总计约 1000–1300 次调用。建议先做 7A 的筛选，把测试集缩到 12 条高信息量任务，避免在饱和任务上浪费预算。
+建议顺序：先 7B-0 筛选 → 7B-1 预实验（40 条）→ 看效应量再决定是否 7B-2 全量。
 
 ---
 
@@ -105,7 +99,7 @@ B0 摸底（空 playbook、无反思、30 条任务、`test_workers=2`）：
 | `num_epochs` | 1 |
 | `test_workers` | 2 |
 | CAD 超时 / round-trip | 120 s / 开 |
-| 数据 | 同一份 `cad_seed`（train 15 / val 7 / test 8） |
+| 数据 | 适应：`cad_seed` train/val（18/9）；测试：`cad_ext` 外部 120 条（B0 ≈ 47%） |
 | 重复次数 | 每任务 3 次（thinking 模式非确定性，必须报均值±标准差） |
 
 预算差异必须**如实报告**：B3/B4 每次错题会多一轮反思 + 重新生成。表格里同时给出 LLM 调用数、token、CAD 墙钟时间。
@@ -115,8 +109,10 @@ B0 摸底（空 playbook、无反思、30 条任务、`test_workers=2`）：
 新增 `scripts/run_experiment.py`：
 
 ```
-python scripts/run_experiment.py --out results/experiments --groups B0,B1,B2,B3,B4 --repeats 3
+python scripts/run_experiment.py --out results/experiments --groups B0,B1,B2,B3,B4 --repeats 2 --limit 40
 ```
+
+（`--limit` 对应试验的测试任务数；先 40 条 × 2 次，再决定是否扩到 120 条 × 3 次。）
 
 职责：
 
