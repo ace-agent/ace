@@ -33,7 +33,8 @@ def test_build_task_derives_constraints_and_keeps_text_consistent():
 
     assert task["constraints"]["bbox_size"] == {"x": 60.0, "y": 40.0, "z": 10.0}
     assert task["constraints"]["volume"]["target"] == pytest.approx(24000.0)
-    assert task["constraints"]["topology"]["faces"] == 6
+    assert task["constraints"]["topology"]["cylinders"] == 0
+    assert task["constraints"]["area"]["target"] > 0
     assert "60" in task["instruction"] and "40" in task["instruction"]
 
     from scripts.filter_tasks import consistency_coverage
@@ -85,7 +86,7 @@ def test_every_task_has_derived_level3_constraints():
     tasks = generator.generate(count=9, seed=3, styles=["standard"])
 
     for task in tasks:
-        assert task["constraints"]["topology"]["faces"] > 0
+        assert task["constraints"]["area"]["target"] > 0
         assert task["constraints"]["expected_solid_count"] == 1
         assert task["constraints"]["volume"]["target"] > 0
 

@@ -11,7 +11,11 @@ from __future__ import annotations
 
 from typing import Any, Dict, List, Optional, Sequence
 
-from .features import canonical_position, concave_cylinders, is_through, min_opposing_plane_distance
+from .features import (
+    hole_axis_count,
+    hole_entries,
+    min_opposing_plane_distance,
+)
 
 __all__ = ["validate", "DEFAULT_VOLUME_REL_TOLERANCE"]
 
@@ -19,6 +23,7 @@ __all__ = ["validate", "DEFAULT_VOLUME_REL_TOLERANCE"]
 DEFAULT_VOLUME_REL_TOLERANCE = 1e-6
 DEFAULT_HOLE_TOLERANCE = 0.1
 DEFAULT_DIAMETER_TOLERANCE = 0.05
+DEFAULT_AREA_REL_TOLERANCE = 1e-5
 
 
 def _check(
@@ -143,6 +148,10 @@ def validate(report: Dict[str, Any], spec: Optional[Dict[str, Any]] = None) -> D
     if wall_spec:
         checks.append(_check_wall_thickness(report, wall_spec))
 
+    area_spec = spec.get("area")
+    if area_spec:
+        checks.append(_check_area(report, area_spec))
+
     topology_spec = spec.get("topology")
     if topology_spec:
         checks.extend(_check_topology(report, topology_spec))
@@ -186,10 +195,14 @@ def _hole_groups(spec: Dict[str, Any]) -> List[Dict[str, Any]]:
 
 
 def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """Compare concave cylindrical faces against the expected hole specification."""
+    """Compare hole *axis lines* against the expected hole specification.
+
+    Uses ``features.hole_entries`` (merged per axis + radius), so a hole whose
+    cylindrical face was split by the boolean is still one hole.
+    """
     tolerance = float(spec.get("tolerance", DEFAULT_HOLE_TOLERANCE))
     diameter_tolerance = float(spec.get("diameter_tolerance", DEFAULT_DIAMETER_TOLERANCE))
-    measured = concave_cylinders(report)
+    measured = hole_entries(report)
     groups = _hole_groups(spec)
     multiple = len(groups) > 1
     checks: List[Dict[str, Any]] = []
@@ -202,11 +215,11 @@ def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str,
         expected_through = group.get("through")
 
         matching = [
-            cylinder
-            for cylinder in measured
-            if abs(2.0 * float(cylinder["radius"]) - expected_diameter) <= diameter_tolerance
+            entry
+            for entry in measured
+            if abs(entry["diameter"] - expected_diameter) <= diameter_tolerance
         ]
-        measured_diameters = sorted({round(2.0 * float(c["radius"]), 6) for c in measured})
+        measured_diameters = sorted({entry["diameter"] for entry in measured})
 
         checks.append(
             _check(
@@ -221,9 +234,7 @@ def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str,
             _check(f"{prefix}.count", len(matching) == expected_count, expected_count, len(matching), 0)
         )
 
-        actual_positions = [
-            canonical_position(report, c["axis_location"], c["axis_direction"]) for c in matching
-        ]
+        actual_positions = [entry["position"] for entry in matching]
         if expected_positions:
             matched, reason = _match_positions(expected_positions, actual_positions, tolerance)
             checks.append(
@@ -232,12 +243,10 @@ def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str,
             if not matched:
                 checks[-1]["note"] = reason
         else:
-            checks.append(
-                _check(f"{prefix}.positions", True, [], actual_positions, tolerance)
-            )
+            checks.append(_check(f"{prefix}.positions", True, [], actual_positions, tolerance))
 
         if isinstance(expected_through, bool):
-            flags = [is_through(report, cylinder, tolerance) for cylinder in matching]
+            flags = [entry["through"] for entry in matching]
             matched = bool(matching) and all(flag is expected_through for flag in flags)
             checks.append(
                 _check(f"{prefix}.through", matched, expected_through, flags, tolerance)
@@ -247,9 +256,9 @@ def _check_holes(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str,
 
 
 def _check_through_all(report: Dict[str, Any], expected: bool, tolerance: float) -> Dict[str, Any]:
-    measured = concave_cylinders(report)
-    flags = [is_through(report, cylinder, tolerance) for cylinder in measured]
-    passed = bool(measured) and all(flag is expected for flag in flags)
+    entries = hole_entries(report)
+    flags = [entry["through"] for entry in entries]
+    passed = bool(entries) and all(flag is expected for flag in flags)
     return _check("through_all", passed, expected, flags, tolerance)
 
 
@@ -260,6 +269,21 @@ def _check_wall_thickness(report: Dict[str, Any], spec: Dict[str, Any]) -> Dict[
     if measured is None:
         return _check("wall_thickness", False, expected, None, tolerance)
     return _check("wall_thickness", abs(measured - expected) <= tolerance, expected, measured, tolerance)
+
+
+def _check_area(report: Dict[str, Any], spec: Dict[str, Any]) -> Dict[str, Any]:
+    """Surface area is construction-invariant: same solid -> same area."""
+    expected = float(spec.get("target", 0.0))
+    rel_tolerance = float(spec.get("rel_tolerance", DEFAULT_AREA_REL_TOLERANCE))
+    actual = (report.get("shape") or {}).get("area")
+    if not isinstance(actual, (int, float)):
+        return _check("area", False, expected, None, rel_tolerance)
+    actual = float(actual)
+    if expected == 0.0:
+        passed = actual == 0.0
+    else:
+        passed = abs(actual - expected) / abs(expected) <= rel_tolerance
+    return _check("area", passed, expected, actual, rel_tolerance)
 
 
 def _check_topology(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[str, Any]]:
@@ -275,7 +299,9 @@ def _check_topology(report: Dict[str, Any], spec: Dict[str, Any]) -> List[Dict[s
         "faces": int(topology.get("faces") or 0),
         "edges": int(topology.get("edges") or 0),
         "vertices": int(topology.get("vertices") or 0),
-        "cylinders": len(topology.get("cylinders") or []),
+        # cylindrical *axis lines*, not faces: a boolean may split one hole into
+        # two half-cylinders without changing the part.
+        "cylinders": hole_axis_count(report),
     }
 
     checks: List[Dict[str, Any]] = []

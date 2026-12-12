@@ -23,6 +23,7 @@ Examples (PowerShell, from the repository root)::
 
 import argparse
 import json
+import locale
 import os
 import sys
 from pathlib import Path
@@ -225,10 +226,22 @@ def preprocess_data(
 
 
 def load_initial_playbook(path):
-    if path and os.path.exists(path):
-        with open(path, "r", encoding="utf-8-sig") as f:
-            return f.read()
-    return None
+    """Read a playbook written by ACE (which may use the platform encoding).
+
+    ACE writes playbook files with ``open(path, "w")`` - on Windows that is the
+    locale codec (GBK here), so a playbook containing a symbol such as pi is not
+    valid UTF-8. Try UTF-8 first, then the locale codec, then a lossless
+    fallback.
+    """
+    if not (path and os.path.exists(path)):
+        return None
+    raw = Path(path).read_bytes()
+    for encoding in ("utf-8-sig", "utf-8", locale.getpreferredencoding(False), "latin-1"):
+        try:
+            return raw.decode(encoding)
+        except (UnicodeDecodeError, LookupError):
+            continue
+    return raw.decode("utf-8", errors="replace")
 
 
 def main():

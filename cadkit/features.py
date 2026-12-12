@@ -27,6 +27,9 @@ __all__ = [
     "concave_cylinders",
     "canonical_position",
     "is_through",
+    "hole_entries",
+    "hole_axis_count",
+    "surface_area",
 ]
 
 _AXIS_EPS = 1e-6
@@ -132,6 +135,39 @@ def is_through(report: Dict[str, Any], cylinder: Dict[str, Any], tolerance: floa
     return bool(flag)
 
 
+def hole_entries(report: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """Concave cylinders merged per axis line (construction-invariant holes).
+
+    OCCT may split one cylindrical hole into two half-cylinder faces depending on
+    how the boolean was built (e.g. several profiles extruded as one cutter).
+    Counting *faces* would then report two holes and reject a geometrically
+    correct program, so holes are counted per **axis line + radius**.
+    """
+    groups: Dict[Any, Dict[str, Any]] = {}
+    for cylinder in concave_cylinders(report):
+        key = (_axis_key(report, cylinder), round(2.0 * float(cylinder["radius"]), 3))
+        entry = groups.get(key)
+        if entry is None:
+            groups[key] = {
+                "diameter": round(2.0 * float(cylinder["radius"]), 6),
+                "position": canonical_position(
+                    report, cylinder["axis_location"], cylinder["axis_direction"]
+                ),
+                "through": bool(cylinder.get("is_through")),
+            }
+        else:
+            entry["through"] = entry["through"] and bool(cylinder.get("is_through"))
+    return list(groups.values())
+
+
+def hole_axis_count(report: Dict[str, Any]) -> int:
+    """Number of distinct cylindrical axis lines, convex or concave."""
+    keys = set()
+    for cylinder in (report.get("topology") or {}).get("cylinders") or []:
+        keys.add(_axis_key(report, cylinder))
+    return len(keys)
+
+
 def derive_hole_spec(
     report: Dict[str, Any],
     *,
@@ -143,40 +179,30 @@ def derive_hole_spec(
     Single diameter -> ``{"count", "diameter", "positions", "through"}``.
     Several diameters (counterbore, mixed holes) -> ``{"groups": [...]}``.
     """
-    holes = concave_cylinders(report)
-    if not holes:
+    entries = hole_entries(report)
+    if not entries:
         return None
 
-    groups: List[List[Dict[str, Any]]] = []
-    for cylinder in holes:
-        radius = float(cylinder["radius"])
-        for group in groups:
-            if abs(float(group[0]["radius"]) - radius) <= radius_tolerance:
-                group.append(cylinder)
+    specs: List[Dict[str, Any]] = []
+    for entry in entries:
+        for spec in specs:
+            if abs(spec["diameter"] - entry["diameter"]) <= radius_tolerance * 2:
+                spec["count"] += 1
+                spec["positions"].append(entry["position"])
+                spec["through"] = spec["through"] and entry["through"]
                 break
         else:
-            groups.append([cylinder])
+            specs.append(
+                {
+                    "diameter": entry["diameter"],
+                    "count": 1,
+                    "positions": [entry["position"]],
+                    "through": entry["through"],
+                }
+            )
 
-    specs: List[Dict[str, Any]] = []
-    for group in groups:
-        radius = float(group[0]["radius"])
-        positions = [
-            canonical_position(report, c["axis_location"], c["axis_direction"]) for c in group
-        ]
-        positions.sort()
-        through_flags = [is_through(report, c, tolerance) for c in group]
-        through = all(flag is True for flag in through_flags) if all(
-            flag is not None for flag in through_flags
-        ) else None
-        specs.append(
-            {
-                "diameter": round(radius * 2.0, 6),
-                "count": len(group),
-                "positions": positions,
-                "through": through,
-            }
-        )
-
+    for spec in specs:
+        spec["positions"].sort()
     specs.sort(key=lambda spec: (-spec["count"], spec["diameter"]))
     if len(specs) == 1:
         spec = dict(specs[0])
@@ -186,22 +212,20 @@ def derive_hole_spec(
 
 
 def derive_topology_spec(report: Dict[str, Any]) -> Dict[str, int]:
-    """Face and cylinder counts of the reference shape.
+    """Construction-invariant topology signature.
 
-    These are an inexpensive guard against false positives: different shapes can
-    share volume and bounding box, but they rarely share their face count.
-
-    ``edges`` is deliberately **not** derived: edge counts are far more sensitive
-    to harmless modelling differences (a chamfer adds several edges), which would
-    reject valid alternative solutions. The validator still supports an explicit
-    ``edges`` requirement when a task really needs it, and ``tolerance`` can
-    relax any of the counts.
+    Only the number of **cylindrical axis lines** is derived. Face counts are
+    deliberately not used: the same solid can be represented with different face
+    splits (a hole built inside one cutter profile may appear as two
+    half-cylinders), which would reject valid alternative solutions. Area (added
+    separately by ``derive_constraints_from_report``) provides the shape guard.
     """
-    topology = report.get("topology") or {}
-    return {
-        "faces": int(topology.get("faces") or 0),
-        "cylinders": len(topology.get("cylinders") or []),
-    }
+    return {"cylinders": hole_axis_count(report)}
+
+
+def surface_area(report: Dict[str, Any]) -> Optional[float]:
+    area = (report.get("shape") or {}).get("area")
+    return float(area) if isinstance(area, (int, float)) else None
 
 
 def derive_constraints_from_report(
@@ -218,6 +242,9 @@ def derive_constraints_from_report(
         constraints["holes"] = holes
         if "groups" not in holes and holes.get("through") is True:
             constraints["through_all"] = True
+    area = surface_area(report)
+    if area is not None:
+        constraints["area"] = {"target": round(area, 6), "rel_tolerance": 1e-5}
     if include_topology:
         constraints["topology"] = derive_topology_spec(report)
     if include_wall_thickness:

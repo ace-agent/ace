@@ -1155,7 +1155,7 @@ class ACEBatch:
                     intermediate_path = os.path.join(
                         playbook_dir, f"epoch_{epoch}_step_{last_step}_playbook.txt"
                     )
-                    with open(intermediate_path, "w") as f:
+                    with open(intermediate_path, "w", encoding="utf-8") as f:
                         f.write(self.playbook)
                 
                 # Periodic evaluation (check at batch boundary)
@@ -1225,7 +1225,7 @@ class ACEBatch:
             epoch_playbook_path = os.path.join(
                 playbook_dir, f"epoch_{epoch}_final_playbook.txt"
             )
-            with open(epoch_playbook_path, "w") as f:
+            with open(epoch_playbook_path, "w", encoding="utf-8") as f:
                 f.write(self.playbook)
 
         # Save training results
@@ -1242,12 +1242,12 @@ class ACEBatch:
         
         # Save final playbook
         final_playbook_path = os.path.join(save_path, f"final_playbook.txt")
-        with open(final_playbook_path, "w") as f:
+        with open(final_playbook_path, "w", encoding="utf-8") as f:
             f.write(self.playbook)
         
         # Save best playbook
         best_playbook_path = os.path.join(save_path, f"best_playbook.txt")
-        with open(best_playbook_path, "w") as f:
+        with open(best_playbook_path, "w", encoding="utf-8") as f:
             f.write(self.best_playbook)
         
         print(f"\n{'='*60}")
@@ -1484,7 +1484,7 @@ class ACEBatch:
                     intermediate_path = os.path.join(
                         playbook_dir, f"step_{global_step}_playbook.txt"
                     )
-                    with open(intermediate_path, "w") as f:
+                    with open(intermediate_path, "w", encoding="utf-8") as f:
                         f.write(self.playbook)
             
             # End of window - compute training accuracies for this window
@@ -1517,7 +1517,7 @@ class ACEBatch:
             window_playbook_path = os.path.join(
                 playbook_dir, f"window_{window_idx + 1}_final_playbook.txt"
             )
-            with open(window_playbook_path, "w") as f:
+            with open(window_playbook_path, "w", encoding="utf-8") as f:
                 f.write(self.playbook)
         
         # All windows complete
@@ -1562,7 +1562,7 @@ class ACEBatch:
         
         # Save final playbook
         final_playbook_path = os.path.join(save_path, f"final_playbook.txt")
-        with open(final_playbook_path, "w") as f:
+        with open(final_playbook_path, "w", encoding="utf-8") as f:
             f.write(self.playbook)
         
         print(f"\n{'='*60}")

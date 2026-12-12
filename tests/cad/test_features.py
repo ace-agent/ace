@@ -180,23 +180,25 @@ def test_slot_end_caps_are_reported_as_cylindrical_holes():
 # ---------------------------------------------------------------------------
 # topology constraints
 # ---------------------------------------------------------------------------
-def test_topology_spec_counts_faces_edges_cylinders():
+def test_topology_spec_counts_cylinder_axes_only():
     box = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
     holed = inspect_workplane(
         cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().hole(6)
     )
 
-    assert derive_topology_spec(box) == {"faces": 6, "cylinders": 0}
-    assert derive_topology_spec(holed) == {"faces": 7, "cylinders": 1}
-    # edges are not derived: harmless modelling differences would reject valid solutions
+    assert derive_topology_spec(box) == {"cylinders": 0}
+    assert derive_topology_spec(holed) == {"cylinders": 1}
+    # face/edge counts are not derived: the same solid may be split differently
+    assert "faces" not in derive_topology_spec(box)
     assert "edges" not in derive_topology_spec(box)
 
 
-def test_topology_is_included_in_derived_constraints():
+def test_topology_and_area_are_included_in_derived_constraints():
     report = inspect_workplane(cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane().hole(6))
     constraints = derive_constraints_from_report(report)
 
-    assert constraints["topology"] == {"faces": 7, "cylinders": 1}
+    assert constraints["topology"] == {"cylinders": 1}
+    assert constraints["area"]["target"] == pytest.approx(report["shape"]["area"], abs=1e-6)
 
 
 def test_topology_can_be_disabled():
@@ -220,8 +222,8 @@ def test_equivalent_constructions_share_topology():
     assert validate(cut, constraints)["passed"] is True
 
 
-def test_topology_catches_same_volume_different_shape():
-    """A tiny chamfer keeps volume/bbox within tolerance but changes the topology."""
+def test_area_catches_same_volume_different_shape():
+    """A tiny chamfer keeps volume/bbox within tolerance but changes the surface area."""
     reference = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
     constraints = derive_constraints_from_report(reference)
 
@@ -231,19 +233,41 @@ def test_topology_catches_same_volume_different_shape():
     result = validate(chamfered, constraints)
 
     assert result["passed"] is False
-    assert "topology.faces" in result["failed_checks"]
+    assert "area" in result["failed_checks"]
     assert "volume" not in result["failed_checks"]
     assert "bbox_x" not in result["failed_checks"]
 
 
-def test_topology_tolerance_can_be_relaxed():
+def test_area_tolerance_can_be_relaxed():
     reference = inspect_workplane(cq.Workplane("XY").box(60, 40, 10))
     chamfered = inspect_workplane(
         cq.Workplane("XY").box(60, 40, 10).edges(">Z").chamfer(0.01)
     )
     spec = derive_constraints_from_report(reference)
-    spec["topology"]["tolerance"] = 4  # allow the 4 chamfer faces
+    spec["area"]["rel_tolerance"] = 1e-2  # allow the small chamfer
 
     result = validate(chamfered, spec)
 
+    assert result["passed"] is True, result["failed_checks"]
+
+
+def test_split_hole_faces_are_one_hole():
+    """OCCT may split one hole into two half-cylinders; it is still one hole."""
+    reference = (
+        cq.Workplane("XY").box(70, 75, 10)
+        .faces(">Z").workplane().slot2D(36, 6).cutThruAll()
+        .faces(">Z").workplane().pushPoints([(-17, 21), (17, -21)]).hole(5)
+    )
+    alternative = (
+        cq.Workplane("XY").box(70, 75, 10)
+        .cut(cq.Workplane("XY").slot2D(36, 6).pushPoints([(-17, 21), (17, -21)])
+             .circle(2.5).extrude(20, both=True))
+    )
+    report_ref = inspect_workplane(reference)
+    report_alt = inspect_workplane(alternative)
+
+    # the alternative really does have more faces / cylindrical faces
+    assert len(report_alt["topology"]["cylinders"]) > len(report_ref["topology"]["cylinders"])
+    # but the part is the same, so grading must accept it
+    result = validate(report_alt, derive_constraints_from_report(report_ref))
     assert result["passed"] is True, result["failed_checks"]
