@@ -200,6 +200,8 @@ def main() -> int:
     parser.add_argument("--limit", type=int, default=None, help="number of test tasks")
     parser.add_argument("--test-config", default=None,
                         help="data config with the test split (defaults to generated_config)")
+    parser.add_argument("--adapt-config", default=None,
+                        help="data config used for adaptation (defaults to generated_config)")
     parser.add_argument("--test-task-name", default=None)
     parser.add_argument("--max-tokens", type=int, default=32768)
     parser.add_argument("--python", default=sys.executable)
@@ -215,8 +217,9 @@ def main() -> int:
     out.mkdir(parents=True, exist_ok=True)
 
     test_config = Path(args.test_config) if args.test_config else GENERATED_CONFIG
+    adapt_source = Path(args.adapt_config) if args.adapt_config else GENERATED_CONFIG
     test_task_name = args.test_task_name or next(iter(json.loads(test_config.read_text(encoding="utf-8-sig"))))
-    adapt_config = write_adapt_config(GENERATED_CONFIG, out / "_config", "generated")
+    adapt_config = write_adapt_config(adapt_source, out / "_config", "generated")
 
     results: List[Dict[str, Any]] = []
     for group in groups:

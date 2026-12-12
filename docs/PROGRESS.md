@@ -627,7 +627,28 @@ B4 未优于 B0，且两次 B4 失败经核查都是**真实的模型错误**（
 - 12 条撞上限的会被 G4b 判 `infeasible_budget` 剔除，不进入测试集；
 - `runtime_error` 18 条多为 API/几何推理错误（如把槽当孔、刀具未穿透），正是反思机制要利用的信号。
 
-第二次、第三次重复在后台运行（每次约 35–40 分钟，硬任务调用较慢），完成后按 1/3–2/3 区间取测试集。
+### 三次重复完成后的筛选结果（60 条，16k）
+
+| 通过率 | 任务数 | 处理 |
+|---|---|---|
+| 0/3 | 20 | `unsolvable` |
+| **1/3** | **13** | **保留** |
+| **2/3** | **16** | **保留** |
+| 3/3 | 11 | `saturated` |
+| 撞 16k 上限 | 23 | `infeasible_budget`（38% 的硬任务至少一次撞上限） |
+
+最终保留 **15 条**（7 条 1/3 + 8 条 2/3；hard_housing 8 / hard_plate 7），已存为 `data/curated/hard_test.jsonl`，配置 `hard_config.json`。
+
+复现命令：
+
+```powershell
+& $py scripts\generate_tasks.py --out .scratch --name hard2 --count 60 --seed 73 `
+    --families hard_plate,hard_housing --styles standard
+& $py scripts\filter_tasks.py --input .scratch\hard60.jsonl --out .scratch\screen_hard60 `
+    --name hard60 --attempts 3 --max-tokens 16384 --keep-min 0.32 --keep-max 0.68
+```
+
+预实验（B0 vs B4，适应集另用 10 条硬任务）已在后台启动。
 
 ---
 
