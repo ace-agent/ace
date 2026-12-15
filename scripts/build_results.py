@@ -98,8 +98,12 @@ def build(
     metadata = resolve_task_metadata(test_config)
 
     lines: List[str] = [f"# {title}", ""]
+    per_group = ", ".join(
+        f"{g} x{len({record['repeat'] for record in records if record['group'] == g})}"
+        for g in groups
+    )
     lines.append(
-        f"Groups: {', '.join(groups)} | repeats: {len(repeats)} | tasks: {len(task_ids)}"
+        f"Groups: {', '.join(groups)} | repeats per group: {per_group} | tasks: {len(task_ids)}"
     )
     lines.append("")
     lines.append(
@@ -144,19 +148,24 @@ def build(
     lines.append("")
     lines.append("`P` = constraint-satisfaction pass; one column per repeat.")
 
-    # per-family summary
+    # per-family summary (each group uses its own repeats)
+    group_repeats = {
+        group: sorted(reps) for group, reps in
+        ((g, {record["repeat"] for record in records if record["group"] == g}) for g in groups)
+    }
     families = sorted({(metadata.get(t) or {}).get("family") for t in task_ids} - {None})
     if families:
-        lines += ["", "## Per-family pass rate (pooled over repeats)", "",
+        lines += ["", "## Per-family pass rate (pooled over the group's repeats)", "",
                   "| family | " + " | ".join(groups) + " |", "|---" * (len(groups) + 1) + "|"]
         for family in families:
             fam_tasks = [t for t in task_ids if (metadata.get(t) or {}).get("family") == family]
             cells = []
             for group in groups:
+                reps = group_repeats[group]
                 ok = sum(
-                    1 for rep in repeats for t in fam_tasks if outcomes[group].get(rep, {}).get(t)
+                    1 for rep in reps for t in fam_tasks if outcomes[group].get(rep, {}).get(t)
                 )
-                cells.append(f"{ok}/{len(fam_tasks) * len(repeats)}")
+                cells.append(f"{ok}/{len(fam_tasks) * len(reps)}")
             lines.append(f"| {family} | " + " | ".join(cells) + " |")
 
     # pairwise sign tests over task x repeat observations
