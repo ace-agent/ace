@@ -69,7 +69,15 @@ def compute_metrics(run_root: Any) -> Dict[str, Any]:
 
     total = len(executions)
     succeeded = sum(1 for item in executions if item.get("status") == "success")
-    constraint_ok = sum(1 for item in executions if item.get("constraints_passed") is True)
+    # An execution counts as correct only when it succeeded *and* every
+    # constraint passed - the same rule as DataProcessor.answer_is_correct
+    # (a STEP that re-imports as an invalid shape is a failed deliverable even
+    # if the in-memory constraints held).
+    constraint_ok = sum(
+        1
+        for item in executions
+        if item.get("status") == "success" and item.get("constraints_passed") is True
+    )
 
     valid_shapes = 0
     step_artifacts = 0
@@ -109,6 +117,9 @@ def compute_metrics(run_root: Any) -> Dict[str, Any]:
         "run_root": str(root),
         "executions": total,
         "graded_correct": constraint_ok,
+        "constraints_passed_only": sum(
+            1 for item in executions if item.get("constraints_passed") is True
+        ),
         "by_status": stats.get("by_status") or {},
         "by_failure_type": stats.get("by_failure_type") or {},
         "program_execution_success_rate": (succeeded / total) if total else 0.0,

@@ -111,3 +111,36 @@ def test_aggregate_metrics_reports_mean_and_std(cad_workdir):
 
 def test_aggregate_metrics_handles_empty_input():
     assert aggregate_metrics([]) == {}
+
+
+def test_graded_correct_requires_execution_success(cad_workdir):
+    """A STEP that re-imports invalid is a failed deliverable even if checks passed."""
+    run_root = cad_workdir / "run"
+    workdir = run_root / "cad_runs" / "task-1" / "abc"
+    workdir.mkdir(parents=True)
+    (workdir / "execution.json").write_text(
+        json.dumps({"artifacts": {"step": "model.step"}, "child_duration_s": 2.0}),
+        encoding="utf-8",
+    )
+    (workdir / "geometry_report.json").write_text(
+        json.dumps({"shape": {"is_valid": True, "is_null": False}}), encoding="utf-8"
+    )
+    summary = {
+        "stats": {"by_status": {"success": 1, "step_roundtrip_mismatch": 1},
+                  "by_failure_type": {"step_roundtrip_mismatch": 1}},
+        "executions": [
+            {"task_id": "ok", "status": "success", "constraints_passed": True,
+             "workdir": str(workdir)},
+            {"task_id": "roundtrip", "status": "step_roundtrip_mismatch",
+             "constraints_passed": True, "workdir": str(workdir)},
+        ],
+    }
+    (run_root / "cad_execution_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+
+    metrics = compute_metrics(run_root)
+
+    assert metrics["executions"] == 2
+    assert metrics["graded_correct"] == 1
+    assert metrics["constraints_passed_only"] == 2
+    assert metrics["constraint_satisfaction_rate"] == pytest.approx(0.5)
+    assert metrics["program_execution_success_rate"] == pytest.approx(0.5)
