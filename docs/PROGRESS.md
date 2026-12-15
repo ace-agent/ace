@@ -1049,6 +1049,22 @@ cd D:\ace4cad
 
 ---
 
+## Phase 7B-11 — 干净跨族迁移（2026-12-16）
+
+| 方向 | 测试族 | B0 | B4 跨族 | B4 同族 | vs B0 |
+|---|---|---|---|---|---|
+| plate → housing | housing 16 | 0.688 | **1.000**（16/16） | 0.875（28/32） | +7/−0，p=0.008 |
+| housing → plate | plate 12 | 0.694 | **0.667**（8/12） | 0.958（23/24） | +3/−4，p=0.77 |
+
+**不对称迁移**：plate → housing 很强（甚至高于同族 0.875）；housing → plate 无收益。
+解读：plate 的 Playbook 里有凹槽/圆角凹角圆柱、通孔顺序、体积核算等对 housing 也有用的机制；
+housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate 的失败集中在孔位与体积核算）。
+限制：每个方向 1 次、n=16/12，方向性证据。
+
+结果表：`docs/RESULTS_XFAM.md`（已替换旧的重叠版本）；`docs/EXPERIMENT_DRAFT.md` 第 6 节同步更新。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
