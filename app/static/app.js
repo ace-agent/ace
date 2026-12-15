@@ -399,6 +399,8 @@ function renderExamples() {
 
 function init() {
   state.viewer = new CadViewer($('viewer'));
+  $('progress').hidden = true;
+  $('resultBadges').hidden = true;
 
   renderExamples();
   loadPlaybookBadge();
