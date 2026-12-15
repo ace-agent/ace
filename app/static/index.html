@@ -1,0 +1,148 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ACE4CAD Studio</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+  <script type="importmap">
+    {"imports": {"three": "/static/vendor/three.module.js"}}
+  </script>
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="36" height="36">
+            <defs>
+              <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#7dd3fc"/>
+                <stop offset="100%" stop-color="#a78bfa"/>
+              </linearGradient>
+            </defs>
+            <path d="M24 4 42 14v20L24 44 6 34V14Z" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linejoin="round"/>
+            <path d="M24 4v20l18 10M24 24 6 34M24 24 6 14M24 24l18-10" fill="none" stroke="url(#lg)" stroke-width="1.6" opacity=".7"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ACE4CAD Studio</h1>
+          <p class="sub">Geometry-grounded CAD agent · 自然语言 → CadQuery → STEP</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="pill" id="playbookBadge" title="当前 Playbook 条目数">Playbook 加载中…</span>
+        <button class="ghost" id="refreshPlaybook" title="刷新 Playbook 信息">刷新</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <aside class="sidebar">
+        <section class="card prompt-card">
+          <div class="card-head">
+            <h2>描述你的零件</h2>
+            <span class="hint">单位 mm，默认零件中心在原点</span>
+          </div>
+          <textarea id="instruction" rows="7" spellcheck="false"
+            placeholder="例如：做一个 60 × 40 × 10 mm 的板，四个角各有一个直径 6 mm 的通孔，四个竖边倒 R3 圆角。"></textarea>
+          <div class="examples" id="examples"></div>
+
+          <div class="options">
+            <label class="switch" title="每次生成后先反思再整理 Playbook">
+              <input type="checkbox" id="adapt" checked />
+              <span class="slider"></span>
+              <span class="switch-label">在线更新 Playbook</span>
+            </label>
+            <label class="select">
+              <span class="switch-label">模型档位</span>
+              <select id="profile">
+                <option value="default">快速（8k tokens）</option>
+                <option value="long">长任务（32k tokens）</option>
+              </select>
+            </label>
+          </div>
+
+          <button id="generate" class="primary">
+            <span class="btn-label">生成 CAD 模型</span>
+            <span class="kbd">Ctrl + Enter</span>
+          </button>
+
+          <div class="progress" id="progress" hidden>
+            <div class="spinner" aria-hidden="true"></div>
+            <div class="progress-text">
+              <div class="stage" id="stageLabel">准备中…</div>
+              <div class="msg" id="stageMsg"></div>
+            </div>
+          </div>
+
+          <div class="error" id="errorBox" hidden></div>
+
+          <div class="badges" id="resultBadges" hidden></div>
+        </section>
+
+        <section class="card history-card">
+          <div class="card-head">
+            <h2>历史记录</h2>
+            <span class="hint" id="historyCount"></span>
+          </div>
+          <div class="history-list" id="historyList">
+            <div class="empty">还没有生成记录</div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="workspace">
+        <div class="card viewer-card">
+          <div class="card-head">
+            <h2>3D 预览</h2>
+            <div class="viewer-tools">
+              <button class="ghost small" id="btnFit" title="自适应视图">自适应</button>
+              <button class="ghost small" id="btnWire" title="线框模式">线框</button>
+              <button class="ghost small" id="btnReset" title="重置视角">重置</button>
+            </div>
+          </div>
+          <div class="viewer-wrap" id="viewerWrap">
+            <canvas id="viewer"></canvas>
+            <div class="viewer-empty" id="viewerEmpty">
+              <div class="viewer-empty-icon">
+                <svg viewBox="0 0 64 64" width="54" height="54">
+                  <path d="M32 6 58 20v24L32 58 6 44V20Z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                  <path d="M32 6v28l26 14M32 34 6 48M32 34l26-14M32 34 6 20" fill="none" stroke="currentColor" stroke-width="1.4" opacity=".6"/>
+                </svg>
+              </div>
+              <p>在左侧输入零件描述并点击「生成 CAD 模型」</p>
+              <p class="viewer-empty-sub">生成后在这里旋转、缩放、平移查看模型</p>
+            </div>
+            <div class="overlay-stats" id="geoStats"></div>
+            <div class="overlay-scroll" title="操作提示">左键旋转 · 右键平移 · 滚轮缩放</div>
+          </div>
+        </div>
+
+        <div class="card detail-card">
+          <div class="tabs" id="tabs">
+            <button class="tab active" data-tab="code">CadQuery 代码</button>
+            <button class="tab" data-tab="checks">几何检查</button>
+            <button class="tab" data-tab="playbook">Playbook 更新</button>
+            <div class="tab-actions">
+              <a class="ghost small" id="downloadCode" href="#" download="model.py" hidden>下载 .py</a>
+              <a class="ghost small" id="downloadStep" href="#" download="model.step" hidden>下载 STEP</a>
+            </div>
+          </div>
+
+          <div class="tab-body" data-panel="code">
+            <pre class="code"><code id="codeView">生成后这里显示 CadQuery 程序。</code></pre>
+          </div>
+          <div class="tab-body" data-panel="checks" hidden>
+            <div id="checksView" class="checks-empty">生成后这里显示几何检查结果。</div>
+          </div>
+          <div class="tab-body" data-panel="playbook" hidden>
+            <div id="playbookUpdate" class="checks-empty">生成后这里显示 Playbook 的变化。</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/static/app.js"></script>
+</body>
+</html>

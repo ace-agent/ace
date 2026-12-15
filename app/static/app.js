@@ -1,0 +1,432 @@
+import { CadViewer } from './viewer.js';
+
+const $ = (id) => document.getElementById(id);
+
+const EXAMPLES = [
+  '做一个 60 × 40 × 10 mm 的板，四个角各有一个直径 6 mm 的通孔，四个竖边倒 R3 圆角。',
+  '一个外径 80 mm、高 20 mm 的圆盘，中心有一个直径 30 mm 的通孔，边缘均布 6 个直径 5 mm 的通孔。',
+  'L 形支架：两条边各 80 mm 和 50 mm，壁厚 8 mm，水平边和竖直边各开一个直径 6 mm 的通孔。',
+  '一个 100 × 80 × 25 mm 的壳体，顶面开一个 70 × 50 mm、深 15 mm 的矩形凹槽，四角各有一个直径 5 mm 的通孔。',
+];
+
+const STAGE_LABELS = {
+  queued: '排队中',
+  generating: '正在生成 CadQuery 程序',
+  executing: '正在执行并检查几何',
+  meshing: '正在生成 3D 预览网格',
+  reflecting: '正在基于几何证据反思',
+  curating: '正在整理 Playbook',
+  done: '完成',
+};
+
+const state = {
+  viewer: null,
+  jobId: null,
+  polling: null,
+  currentRecord: null,
+};
+
+function escapeHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function highlightPython(code) {
+  const source = String(code ?? '');
+  const tokenRe = /("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|#[^\n]*|\b(?:import|from|as|def|return|for|in|if|elif|else|while|with|not|and|or|is|None|True|False|lambda|class|pass|break|continue|try|except|raise|yield)\b|\b\d+(?:\.\d+)?\b)/g;
+  let output = '';
+  let last = 0;
+  let match;
+  while ((match = tokenRe.exec(source))) {
+    output += escapeHtml(source.slice(last, match.index));
+    const token = match[0];
+    if (token.startsWith('#')) {
+      output += `<span class="tok-com">${escapeHtml(token)}</span>`;
+    } else if (token.startsWith('"') || token.startsWith("'")) {
+      output += `<span class="tok-str">${escapeHtml(token)}</span>`;
+    } else if (/^\d/.test(token)) {
+      output += `<span class="tok-num">${escapeHtml(token)}</span>`;
+    } else {
+      output += `<span class="tok-kw">${escapeHtml(token)}</span>`;
+    }
+    last = match.index + token.length;
+  }
+  output += escapeHtml(source.slice(last));
+  return output;
+}
+
+function fmtNumber(value, digits = 3) {
+  if (value === null || value === undefined) return '—';
+  const num = Number(value);
+  if (!Number.isFinite(num)) return String(value);
+  return num.toLocaleString('en-US', { maximumFractionDigits: digits });
+}
+
+/* ------------------------------------------------------------------ tabs */
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.classList.toggle('active', tab.dataset.tab === name);
+  });
+  document.querySelectorAll('.tab-body').forEach((body) => {
+    body.hidden = body.dataset.panel !== name;
+  });
+}
+
+/* -------------------------------------------------------------- progress */
+function setProgress(stage, message) {
+  const box = $('progress');
+  box.hidden = false;
+  $('stageLabel').textContent = STAGE_LABELS[stage] || stage || '处理中…';
+  $('stageMsg').textContent = message || '';
+}
+
+function hideProgress() {
+  $('progress').hidden = true;
+}
+
+function showError(message) {
+  const box = $('errorBox');
+  box.hidden = false;
+  box.textContent = message;
+}
+
+function hideError() {
+  $('errorBox').hidden = true;
+}
+
+/* --------------------------------------------------------------- badges */
+function renderBadges(record) {
+  const box = $('resultBadges');
+  const badges = [];
+  if (record.is_correct) {
+    badges.push('<span class="badge ok">✓ 几何检查通过</span>');
+  } else {
+    badges.push('<span class="badge bad">✗ 未通过检查</span>');
+  }
+  if (record.status !== 'success') {
+    badges.push(`<span class="badge warn">执行状态：${escapeHtml(record.status)}</span>`);
+  } else {
+    badges.push('<span class="badge info">程序执行成功</span>');
+  }
+  const geo = record.geometry || {};
+  if (geo.is_valid === false) {
+    badges.push('<span class="badge warn">BRep 无效</span>');
+  }
+  badges.push(`<span class="badge info">⏱ ${record.duration_s ?? '—'} s</span>`);
+  if (record.prompt_tokens || record.completion_tokens) {
+    badges.push(`<span class="badge info">tokens ${record.prompt_tokens} → ${record.completion_tokens}</span>`);
+  }
+  box.innerHTML = badges.join('');
+  box.hidden = false;
+}
+
+/* ---------------------------------------------------------------- viewer */
+function renderGeometryStats(record) {
+  const geo = record.geometry || {};
+  const box = $('geoStats');
+  if (!geo.bbox_size) {
+    box.style.display = 'none';
+    box.innerHTML = '';
+    return;
+  }
+  const bbox = geo.bbox_size.map((v) => fmtNumber(v, 2)).join(' × ');
+  const parts = [
+    `<span class="stat">bbox ${bbox} mm</span>`,
+    `<span class="stat">V ${fmtNumber(geo.volume, 2)}</span>`,
+    `<span class="stat">A ${fmtNumber(geo.area, 2)}</span>`,
+    `<span class="stat">面 ${geo.faces ?? '—'}</span>`,
+    `<span class="stat">实体 ${geo.solid_count ?? '—'}</span>`,
+  ];
+  box.innerHTML = parts.join('');
+  box.style.display = 'flex';
+}
+
+function renderChecks(record) {
+  const container = $('checksView');
+  const checks = (record.checks && record.checks.checks) || [];
+  const failed = (record.checks && record.checks.failed_checks) || [];
+  const exception = record.exception;
+
+  const rows = checks.map((check) => {
+    const passed = check.passed === true;
+    const expected = check.expected === undefined ? '' : JSON.stringify(check.expected);
+    const actual = check.actual === undefined ? '' : JSON.stringify(check.actual);
+    return `<tr>
+      <td class="name">${escapeHtml(check.name)}</td>
+      <td class="${passed ? 'pass' : 'fail'}">${passed ? 'PASS' : 'FAIL'}</td>
+      <td class="val">${escapeHtml(expected)}</td>
+      <td class="val">${escapeHtml(actual)}</td>
+    </tr>`;
+  }).join('');
+
+  let html = '';
+  if (failed.length) {
+    html += `<div class="pb-summary">未通过的检查：<b>${escapeHtml(failed.join('、'))}</b></div>`;
+  }
+  if (exception) {
+    html += `<div class="pb-summary">异常：<code>${escapeHtml(exception.type || '')}</code> ${escapeHtml(exception.message || '')}</div>`;
+  }
+  if (rows) {
+    html += `<table class="check-table">
+      <thead><tr><th>检查项</th><th>结果</th><th>期望</th><th>实际</th></tr></thead>
+      <tbody>${rows}</tbody>
+    </table>`;
+  } else if (!html) {
+    html = '<div class="checks-empty">没有可显示的检查项</div>';
+  }
+  container.innerHTML = html;
+}
+
+function renderPlaybookUpdate(record) {
+  const container = $('playbookUpdate');
+  const info = record.playbook || {};
+  if (!info.enabled) {
+    container.innerHTML = '<div class="checks-empty">本次生成未开启在线更新（未运行 Reflector / Curator）。</div>';
+    return;
+  }
+  const ops = info.operations || [];
+  const opLabels = {
+    add: '新增',
+    update: '更新',
+    delete: '删除',
+    remove: '删除',
+  };
+  let html = `<div class="pb-summary">Playbook 现有 <b>${info.entries_total ?? '—'}</b> 条经验 · 本次产生 <b>${ops.length}</b> 条变更</div>`;
+  if (ops.length === 0) {
+    html += '<div class="checks-empty">本次反思没有产生需要写入的新经验（或已有相同条目）。</div>';
+  } else {
+    html += ops.map((op) => {
+      const label = opLabels[op.type] || op.type || '?';
+      return `<div class="pb-op">
+        <div class="pb-head">
+          <span class="pb-id">${escapeHtml(op.id || '')}</span>
+          <span class="pb-type">${escapeHtml(label)}</span>
+          <span class="pb-id">${escapeHtml(op.section || '')}</span>
+        </div>
+        <div class="pb-content">${escapeHtml(op.content || '')}</div>
+      </div>`;
+    }).join('');
+  }
+  if (info.reflection) {
+    html += `<div class="pb-summary" style="margin-top:10px">反思摘要</div>
+      <pre class="code" style="white-space:pre-wrap;font-size:11.5px;max-height:180px;overflow:auto">${escapeHtml(info.reflection)}</pre>`;
+  }
+  container.innerHTML = html;
+}
+
+async function renderRecord(record) {
+  state.currentRecord = record;
+  hideError();
+
+  $('codeView').innerHTML = highlightPython(record.program || '');
+  const codeLink = $('downloadCode');
+  codeLink.href = record.code_url || '#';
+  codeLink.hidden = !record.code_url;
+
+  const stepLink = $('downloadStep');
+  stepLink.href = record.step_url || '#';
+  stepLink.hidden = !record.step_url;
+
+  renderBadges(record);
+  renderGeometryStats(record);
+  renderChecks(record);
+  renderPlaybookUpdate(record);
+
+  const empty = $('viewerEmpty');
+  if (record.stl_url) {
+    try {
+      setProgress('meshing', '正在加载 3D 预览…');
+      await state.viewer.loadURL(record.stl_url);
+      empty.style.display = 'none';
+    } catch (err) {
+      empty.style.display = 'flex';
+      empty.querySelector('p').textContent = `3D 预览加载失败：${err.message || err}`;
+    } finally {
+      hideProgress();
+    }
+  } else {
+    empty.style.display = 'flex';
+    empty.querySelector('p').textContent = '没有生成可预览的模型（程序未能产出有效实体）。';
+  }
+  await loadPlaybookBadge();
+}
+
+/* ------------------------------------------------------------- generate */
+async function generate() {
+  if (state.jobId) return;
+  const instruction = $('instruction').value.trim();
+  if (!instruction) {
+    showError('请先输入零件描述。');
+    return;
+  }
+  hideError();
+  $('resultBadges').hidden = true;
+  $('progress').hidden = false;
+  $('generate').disabled = true;
+  setProgress('queued', '正在提交任务…');
+
+  let payload;
+  try {
+    const response = await fetch('/api/generate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        instruction,
+        adapt: $('adapt').checked,
+        profile: $('profile').value,
+      }),
+    });
+    payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+  } catch (err) {
+    showError(`提交失败：${err.message || err}`);
+    $('generate').disabled = false;
+    hideProgress();
+    return;
+  }
+
+  state.jobId = payload.job_id;
+  pollJob(state.jobId);
+}
+
+async function pollJob(jobId) {
+  try {
+    const response = await fetch(`/api/jobs/${jobId}`);
+    const job = await response.json();
+    if (!response.ok) throw new Error(job.error || `HTTP ${response.status}`);
+
+    if (job.state === 'done' && job.result) {
+      state.jobId = null;
+      $('generate').disabled = false;
+      hideProgress();
+      await renderRecord(job.result);
+      await loadHistory();
+      return;
+    }
+    if (job.state === 'error') {
+      state.jobId = null;
+      $('generate').disabled = false;
+      hideProgress();
+      showError(`生成失败：${job.error || '未知错误'}`);
+      return;
+    }
+    setProgress(job.stage, job.message);
+    setTimeout(() => pollJob(jobId), 900);
+  } catch (err) {
+    state.jobId = null;
+    $('generate').disabled = false;
+    hideProgress();
+    showError(`轮询失败：${err.message || err}`);
+  }
+}
+
+/* ------------------------------------------------------------- history */
+async function loadHistory() {
+  try {
+    const response = await fetch('/api/history');
+    const payload = await response.json();
+    const items = payload.items || [];
+    const list = $('historyList');
+    $('historyCount').textContent = items.length ? `${items.length} 条` : '';
+    if (!items.length) {
+      list.innerHTML = '<div class="empty">还没有生成记录</div>';
+      return;
+    }
+    list.innerHTML = items.map((item) => {
+      const ok = item.is_correct;
+      const time = (item.created_at || '').replace('T', ' ').replace(/\+.*$/, '');
+      const active = state.currentRecord && state.currentRecord.run_id === item.run_id ? ' active' : '';
+      return `<div class="history-item${active}" data-run="${escapeHtml(item.run_id)}">
+        <div class="h-top">
+          <span class="h-time">${escapeHtml(time)}</span>
+          <span class="h-status ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>
+        </div>
+        <div class="h-text">${escapeHtml(item.instruction || '')}</div>
+      </div>`;
+    }).join('');
+    list.querySelectorAll('.history-item').forEach((node) => {
+      node.addEventListener('click', () => openRun(node.dataset.run));
+    });
+  } catch (err) {
+    // keep the previous list on transient errors
+    console.warn('history load failed', err);
+  }
+}
+
+async function openRun(runId) {
+  try {
+    const response = await fetch(`/api/runs/${runId}`);
+    const record = await response.json();
+    if (!response.ok) throw new Error(record.error || `HTTP ${response.status}`);
+    $('instruction').value = record.instruction || '';
+    await renderRecord(record);
+    document.querySelectorAll('.history-item').forEach((node) => {
+      node.classList.toggle('active', node.dataset.run === runId);
+    });
+    switchTab('code');
+  } catch (err) {
+    showError(`加载历史记录失败：${err.message || err}`);
+  }
+}
+
+/* ------------------------------------------------------------- playbook */
+async function loadPlaybookBadge() {
+  try {
+    const response = await fetch('/api/playbook');
+    const summary = await response.json();
+    const sections = Object.keys(summary.sections || {}).length;
+    $('playbookBadge').innerHTML = `Playbook <b>${summary.entries_total ?? 0}</b> 条经验 · ${sections} 节`;
+  } catch (err) {
+    $('playbookBadge').textContent = 'Playbook 不可用';
+  }
+}
+
+/* ---------------------------------------------------------------- init */
+function renderExamples() {
+  const container = $('examples');
+  container.innerHTML = EXAMPLES.map(
+    (text) => `<span class="chip" title="${escapeHtml(text)}">${escapeHtml(text.slice(0, 18))}…</span>`
+  ).join('');
+  container.querySelectorAll('.chip').forEach((chip, index) => {
+    chip.addEventListener('click', () => {
+      $('instruction').value = EXAMPLES[index];
+      $('instruction').focus();
+    });
+  });
+}
+
+function init() {
+  state.viewer = new CadViewer($('viewer'));
+
+  renderExamples();
+  loadPlaybookBadge();
+  loadHistory();
+
+  $('generate').addEventListener('click', generate);
+  $('refreshPlaybook').addEventListener('click', loadPlaybookBadge);
+
+  document.querySelectorAll('.tab').forEach((tab) => {
+    tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+  });
+
+  $('btnFit').addEventListener('click', () => state.viewer.fit());
+  $('btnReset').addEventListener('click', () => state.viewer.resetView());
+  $('btnWire').addEventListener('click', (event) => {
+    const button = event.currentTarget;
+    button.classList.toggle('active');
+    state.viewer.setWireframe(button.classList.contains('active'));
+  });
+
+  $('instruction').addEventListener('keydown', (event) => {
+    if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') {
+      event.preventDefault();
+      generate();
+    }
+  });
+
+  window.addEventListener('resize', () => state.viewer.resize());
+}
+
+init();

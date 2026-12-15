@@ -954,6 +954,40 @@ playbook 可能包含针对这些任务的经验，结果不可用于论文。B0
 
 ---
 
+## Phase 8 — ACE4CAD Studio（Web 应用，与 7B-9 后台实验并行）（2026-12-15）
+
+### 交付物
+
+| 文件 | 内容 |
+|---|---|
+| `app/server.py` | aiohttp 服务：`/`、`/api/generate`、`/api/jobs/{id}`、`/api/playbook`、`/api/history`、`/api/runs/{id}`、`/api/runs/{id}/{file}`、`/static` |
+| `app/pipeline.py` | 生成 → 沙箱执行 → Level 0–3 检查 → STL → 证据 brief → Reflector → Curator → 持久化 |
+| `app/static/{index.html,styles.css,app.js,viewer.js}` | 深色主题前端：提示输入、进度、3D 查看器（three.js r160 + OrbitControls，本地 vendored）、代码高亮、几何检查表、Playbook 更新、历史 |
+| `app/static/vendor/{three.module.js,OrbitControls.js}` | 本地依赖（不依赖 CDN） |
+| `app/seed/` | 默认种子 Playbook 快照（来自实验 v3 B4 r3 适应结果，19 条） |
+| `docs/APP.md` | 使用说明、架构、offline→online adaptation 说明、隔离约定、限制 |
+| `tests/cad/test_app_pipeline.py` | 6 个测试（JSON 解析、id 计数、状态目录隔离、种子存在） |
+
+启动：`python -m app.server --port 8000`（当前开发实例在 8010，后台 job）。
+
+### 已做的端到端验证
+
+- 生成「40×30×8 长方体」：状态 success、约束检查通过、bbox/体积正确、STL 生成成功；
+- 生成「40×30×8 带 6 mm 通孔」并开启在线更新：Generator → 执行 → Reflector → Curator 全链路完成，
+  本次无新条目（19 条不变），返回 reflection 文本；
+- 修复：服务启动时把 stdout/stderr 重配 UTF-8（Curator 打印 emoji 在 GBK 控制台下会抛
+  UnicodeEncodeError 并中断请求）。
+
+### 与实验的关系（重要）
+
+- 应用状态全部在 `app/state/`（Playbook、meta/audit、runs、历史）；实验产物在 `results/`。
+  两者互不读写，**用户使用不会改变任何实验结果**；
+- 应用首次启动从最新已适应快照初始化 Playbook（当前为 `experiment_v3/B4/r3/adapt`，19 条）；
+- 每次请求是一次 ACE step（生成→反思→整理），对应 ACE 的 online adaptation；
+- 应用与后台实验共享 API 额度：大量交互使用会拖慢实验。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
