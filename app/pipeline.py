@@ -313,6 +313,7 @@ def generate_and_adapt(
         call_id=f"{run_id}_gen",
         log_dir=str(llm_dir),
     )
+    generator_empty = not (response or "").strip()
     parsed = parse_generation(response)
     program = parsed["program"]
 
@@ -421,6 +422,28 @@ def generate_and_adapt(
         }
 
     status = "success" if execution.get("status") == "success" else str(execution.get("status") or "error")
+    roundtrip_info = execution.get("roundtrip") or {}
+    roundtrip_differences = roundtrip_info.get("differences") if isinstance(roundtrip_info, dict) else None
+
+    hint = None
+    if generator_empty:
+        hint = (
+            "Generator 返回了空内容（response 长度为 0，通常是把该档位的 max_tokens 全部用在了思考上）。"
+            "请把「模型档位」切到「长任务（32k）」或简化描述后重试。"
+        )
+    elif not program:
+        hint = "Generator 没有给出可执行的 CadQuery 程序（final_answer 为空）。"
+    elif status == "step_roundtrip_mismatch":
+        hint = (
+            "程序执行成功、几何约束通过，但导出的 STEP 重新导入后未通过一致性检查"
+            "（BRep 有效性或往返误差）。详见“几何检查”页。"
+        )
+    elif status == "step_export_failure":
+        hint = "几何构建成功但 STEP 导出失败。"
+    elif status in ("syntax_error", "forbidden_api", "runtime_error"):
+        hint = "程序在沙箱中执行失败，详见“几何检查”页的异常信息。"
+    elif status == "success" and not is_correct:
+        hint = "程序运行成功，但几何检查未通过（约束不满足），详见“几何检查”页。"
 
     record = {
         "run_id": run_id,
@@ -429,6 +452,9 @@ def generate_and_adapt(
         "status": status,
         "failure_type": execution.get("failure_type"),
         "is_correct": bool(is_correct),
+        "generator_empty": bool(generator_empty),
+        "hint": hint,
+        "roundtrip_differences": roundtrip_differences,
         "program": program,
         "reasoning": parsed.get("reasoning", ""),
         "plan": parsed.get("plan", []),

@@ -173,6 +173,19 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 | `app/static/vendor/three.module.js`、`OrbitControls.js` | three.js r160 |
 | `app/seed/` | 默认种子 Playbook 快照 |
 
+## 常见失败与排查（应用）
+
+| 现象 | 原因 | 处理 |
+|---|---|---|
+| 生成很久后程序为空、徽标显示「未产出模型（no_result）」/「Generator 返回空内容」 | 默认档位 8k 的 `max_tokens` 被思考过程用尽（LLM 日志里 `response_num_tokens = 8192`、`response_length = 0`） | 切到「长任务（32k）」（现在默认就是 32k）；或简化描述 |
+| 「约束不满足」且几何检查有 FAIL | 模型程序可运行但几何不对 | 打开「几何检查」看 expected vs actual；检查历史 Playbook 是否加入新的经验 |
+| 执行状态 `step_roundtrip_mismatch` | 几何约束通过，但导出的 STEP 重新导入后 BRep 无效或误差超阈值 | 2026-12-16 起把往返体积相对容差从 1e-6 放宽到 1e-4（复杂圆角/扫掠形状实测有 ~1.2e-6 的误差）；BRep 无效仍算失败 |
+| `runtime_error` / `syntax_error` | 程序里有 API 误用、拼写错误或被沙箱拒绝的 API | 查看「几何检查」页的异常信息 |
+| Playbook 更新为 0 条 | Reflector/Curator 认为没有新经验，或条目与已有重复 | 正常现象 |
+
+**档位选择**：「长任务（32k，推荐）」现在是界面默认；「快速（8k）」适合简单零件，但复杂/开放式描述（如带把手的马克杯）
+容易把 8k 全花在思考上而返回空内容。切换档位后重新生成即可。
+
 ## 已知限制
 
 - 面向单用户本地演示：无鉴权、无多租户、任务串行（aiohttp 线程池）；

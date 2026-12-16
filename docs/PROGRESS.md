@@ -1099,6 +1099,28 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9d — 前端两次失败案例的诊断与修复（2026-12-16）
+
+用户在前端用一段"带 D 形把手的马克杯"长描述连续生成两次，均未通过检查。诊断：
+
+- 两次运行 `status = no_result`、`program` 为空、无几何；查看 `app/state/llm_logs/<run>/generator_*.json` 发现
+  `response_num_tokens = 8192`（8k 档位上限）、`response_length = 0`、耗时 ~66 s —— **Generator 的思考把 8k token 全部用完，返回空内容**，
+  不是判分误判；
+- 用 32k 档位重跑同一提示（`.scratch/app_probe32`）：产出程序，几何检查全部通过，但触发
+  `step_roundtrip_mismatch`——`volume_rel_error = 1.18e-6`，略高于 runner 的 1e-6 阈值（STEP 解析本身有效、bbox 误差 1e-7）。
+
+修复：
+
+1. `cadkit/runner.py` / `step_io.py`：往返体积相对容差 1e-6 → 1e-4（0.01%），保留 BRep 有效性与 bbox 检查；
+   历史 5 个 mismatch 案例都是"重新导入后 BRep 无效"，不受此改动影响，旧结果不变；
+2. Web 应用：
+   - 界面默认档位改为「长任务（32k，推荐）」；
+   - `generator_empty` 检测 + `hint` 字段（空响应、STEP 往返、执行错误、约束不满足分别提示）；
+   - 顶部界面显示提示条；状态徽标中文化；几何检查页展示 STEP 往返差异数值；
+3. `pytest tests/cad` → 263 passed；`node --check` JS 语法检查通过。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。

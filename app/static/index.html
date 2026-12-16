@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ACE4CAD Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
   <script type="importmap">
     {"imports": {"three": "/static/vendor/three.module.js"}}
   </script>
@@ -57,8 +57,8 @@
             <label class="select">
               <span class="switch-label">模型档位</span>
               <select id="profile">
-                <option value="default">快速（8k tokens）</option>
-                <option value="long">长任务（32k tokens）</option>
+                <option value="long" selected>长任务（32k，推荐）</option>
+                <option value="default">快速（8k，简单零件）</option>
               </select>
             </label>
           </div>
@@ -160,6 +160,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=3"></script>
+  <script type="module" src="/static/app.js?v=4"></script>
 </body>
 </html>

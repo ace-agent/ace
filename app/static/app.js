@@ -89,12 +89,34 @@ function hideProgress() {
 function showError(message) {
   const box = $('errorBox');
   box.hidden = false;
+  box.classList.remove('hint');
+  box.textContent = message;
+}
+
+function showHint(message) {
+  const box = $('errorBox');
+  box.hidden = false;
+  box.classList.add('hint');
   box.textContent = message;
 }
 
 function hideError() {
-  $('errorBox').hidden = true;
+  const box = $('errorBox');
+  box.hidden = true;
+  box.classList.remove('hint');
 }
+
+const STATUS_LABELS = {
+  success: '程序执行成功',
+  no_result: '未产出模型（no_result）',
+  syntax_error: '程序语法错误或不符合沙箱规则',
+  forbidden_api: '调用了被禁止的 API',
+  runtime_error: '程序运行出错',
+  step_export_failure: 'STEP 导出失败',
+  step_roundtrip_mismatch: 'STEP 重新导入后一致性检查未通过',
+  timeout: '执行超时',
+  inner_error: '执行器内部错误',
+};
 
 /* --------------------------------------------------------------- badges */
 function renderBadges(record) {
@@ -106,9 +128,13 @@ function renderBadges(record) {
     badges.push('<span class="badge bad">✗ 未通过检查</span>');
   }
   if (record.status !== 'success') {
-    badges.push(`<span class="badge warn">执行状态：${escapeHtml(record.status)}</span>`);
+    const label = STATUS_LABELS[record.status] || record.status;
+    badges.push(`<span class="badge warn">执行状态：${escapeHtml(label)}</span>`);
   } else {
     badges.push('<span class="badge info">程序执行成功</span>');
+  }
+  if (record.generator_empty) {
+    badges.push('<span class="badge warn">Generator 返回空内容</span>');
   }
   const geo = record.geometry || {};
   if (geo.is_valid === false) {
@@ -176,13 +202,23 @@ function renderChecks(record) {
   if (exception) {
     html += `<div class="pb-summary">异常：<code>${escapeHtml(exception.type || '')}</code> ${escapeHtml(exception.message || '')}</div>`;
   }
+  const rt = record.roundtrip_differences;
+  if (rt) {
+    const parts = [];
+    if (rt.volume_before !== undefined) parts.push(`volume ${rt.volume_before} → ${rt.volume_after}`);
+    if (rt.volume_rel_error !== undefined) parts.push(`rel_error ${Number(rt.volume_rel_error).toExponential(3)}`);
+    if (rt.bbox_max_abs_error !== undefined) parts.push(`bbox_err ${Number(rt.bbox_max_abs_error).toExponential(3)}`);
+    if (rt.solid_count_before !== undefined) parts.push(`solids ${rt.solid_count_before} → ${rt.solid_count_after}`);
+    html += `<div class="pb-summary">STEP 往返检查：${escapeHtml(parts.join(' · '))}</div>`;
+  }
   if (rows) {
     html += `<table class="check-table">
       <thead><tr><th>检查项</th><th>结果</th><th>期望</th><th>实际</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
   } else if (!html) {
-    html = '<div class="checks-empty">没有可显示的检查项</div>';
+    const label = STATUS_LABELS[record.status] || record.status;
+    html = `<div class="checks-empty">没有可显示的几何检查项（执行状态：${escapeHtml(label)}）。</div>`;
   }
   container.innerHTML = html;
 }
@@ -241,6 +277,7 @@ async function renderRecord(record) {
   renderGeometryStats(record);
   renderChecks(record);
   renderPlaybookUpdate(record);
+  if (record.hint) showHint(record.hint);
 
   const empty = $('viewerEmpty');
   const emptyText = empty.querySelector('p');

@@ -318,6 +318,12 @@ button.ghost.active { color: #071018; background: linear-gradient(95deg, #7dd3fc
   word-break: break-word;
 }
 
+.error.hint {
+  border-color: rgba(251, 191, 36, 0.4);
+  background: rgba(251, 191, 36, 0.08);
+  color: #fde68a;
+}
+
 .badges { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 16px 0; }
 .badge {
   display: inline-flex; align-items: center; gap: 6px;

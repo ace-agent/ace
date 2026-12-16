@@ -383,6 +383,11 @@ python -m pytest tests/cad -q
 **Q: 运行时提示 `DEEPSEEK_API_KEY` 未找到？**
 仓库根目录需要有 `.env` 且包含 `DEEPSEEK_API_KEY=...`；所有入口都会自动加载它。也可直接设置同名环境变量。
 
+**Q: Web UI 生成很久后程序为空、显示 no_result 或未通过检查？**
+常见原因是该档位的 `max_tokens` 被思考过程用尽（在 `app/state/llm_logs/<run_id>/` 的日志里能看到
+`response_num_tokens` 等于上限、`response_length: 0`）。切换到「长任务（32k）」后重试；32k 现在是界面默认档位。
+另：STEP 往返检查的体积容差已从 1e-6 放宽到 1e-4（复杂圆角/扫掠形状会有约 1e-6 的合法误差）。
+
 **Q: 生成任务时为什么很多任务被 `infeasible_budget` 剔除？**
 说明模型在给定 token 预算内写不完（撞上限）；这是"预算"问题而非"能力"问题，筛选时会剔除。提高
 `--max-tokens`（如 16384/32768）会减少这类剔除，但会显著增加耗时。

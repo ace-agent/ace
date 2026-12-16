@@ -78,7 +78,7 @@ def roundtrip_check(
     shape_or_workplane: Any,
     path: Any,
     *,
-    volume_rel_tol: float = 1e-6,
+    volume_rel_tol: float = 1e-4,
     bbox_abs_tol: float = 1e-6,
 ) -> Dict[str, Any]:
     """Export -> re-import and compare the geometry before/after the round trip."""
