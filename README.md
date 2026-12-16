@@ -240,8 +240,8 @@ python -m app.server --port 8000
 
 - **offline adaptation（实验阶段）**：`scripts/run_experiment.py` / `eval.cad.run` 在任务集上迭代更新
   Playbook，得到已适应快照（`results/.../final_playbook.txt`）。
-- **首次打开应用**：`app/pipeline.py` 依次从最新已适应快照初始化（`results/experiment_clean20/...` →
-  `results/experiment_v3/...` → `app/seed/playbook.txt` 仓库内快照）。
+- **首次打开应用**：`app/pipeline.py` 从最新已适应快照初始化（`results/experiment_clean20/...`；
+  没有时回退到仓库内 `app/seed/playbook.txt` 快照）。
 - **online adaptation（使用阶段）**：每次请求 = 一次 ACE step：Generator → 沙箱执行 → 几何检查 →
   证据 brief → Reflector（引用校验）→ Curator（去重/晋升/淘汰/剪枝）→ 写回 `app/state/playbook.txt`。
 - **隔离**：应用状态全部在 `app/state/`；实验产物在 `results/`；两者互不读写。

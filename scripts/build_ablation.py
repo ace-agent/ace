@@ -3,7 +3,7 @@
 Usage::
 
     & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe scripts\\build_ablation.py `
-        --main results\\experiment_v3 --ablations results\\ablations_v3 `
+        --main results\\clean_main --ablations results\\clean_ablations `
         --test-config data\\curated\\hard30_config.json --write docs\\RESULTS_ABLATION.md
 """
 

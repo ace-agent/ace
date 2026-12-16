@@ -565,7 +565,7 @@ Reflector 输出（节选）：
 
 ### 实验入口冒烟（B0，2 条任务）
 
-`run_experiment.py` 端到端跑通：约束满足率 0.500、执行成功率 1.000、有效形状 1.000，产物在 `results/experiments_smoke/B0/r1/`。说明矩阵执行的"adapt→eval→metrics→RESULTS.md"链路可用。
+`run_experiment.py` 端到端跑通：约束满足率 0.500、执行成功率 1.000、有效形状 1.000，产物在 `results/experiments_smoke/B0/r1/`（该临时目录已清理）。说明矩阵执行的"adapt→eval→metrics→RESULTS.md"链路可用。
 
 ### 修复
 
@@ -945,7 +945,7 @@ playbook 可能包含针对这些任务的经验，结果不可用于论文。B0
 ### 修复
 
 - 新建**干净适应集 20 条**（hard2_train 中剔除与测试重叠的 5 条，plate 10 / housing 10），
-  与 28 条测试集零重叠；配置 `.scratch/hard_adapt20_config.json`；
+  与 28 条测试集零重叠；配置 `data/curated/hard_adapt20_config.json`（原在 .scratch，清理时迁入）；
 - 重跑 **B3/B4/A2/A3 × 2 次重复 × 28 测试**（适应 20 条），输出 `results/experiment_clean20/`，
   共 8 runs ≈ 864 次调用（后台）；
 - 跨族实验的适应集需要同样剔除重叠任务后重做（暂不重跑，待主实验完成后处理）。
@@ -982,7 +982,7 @@ playbook 可能包含针对这些任务的经验，结果不可用于论文。B0
 
 - 应用状态全部在 `app/state/`（Playbook、meta/audit、runs、历史）；实验产物在 `results/`。
   两者互不读写，**用户使用不会改变任何实验结果**；
-- 应用首次启动从最新已适应快照初始化 Playbook（当前为 `experiment_v3/B4/r3/adapt`，19 条）；
+- 应用首次启动从最新已适应快照初始化 Playbook（`results/experiment_clean20` 的 B4 适应结果，或 `app/seed/playbook.txt` 快照；早期 v3 快照已清理）；
 - 每次请求是一次 ACE step（生成→反思→整理），对应 ACE 的 online adaptation；
 - 应用与后台实验共享 API 额度：大量交互使用会拖慢实验。
 
@@ -991,7 +991,7 @@ playbook 可能包含针对这些任务的经验，结果不可用于论文。B0
 ## Phase 7B-10 — 干净适应集（20 条）重跑结果（2026-12-16）
 
 后台 `results/experiment_clean20/` 的 8 个 run（B3/B4 × 2 次重复，A2/A3 × 2 次重复，
-适应集 20 条与测试 28 条零重叠）已完成。B0/B1/B2 不涉及适应，沿用 `experiment_v3` 的 3 次重复。
+适应集 20 条与测试 28 条零重叠）已完成。B0/B1/B2 不涉及适应，沿用其 3 次重复的参考运行（已复制到 `results/clean_main/`）。
 
 ### 主结果（28 条测试；干净适应组 2 次重复 / 参考组 3 次重复）
 
@@ -1106,7 +1106,7 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 - 两次运行 `status = no_result`、`program` 为空、无几何；查看 `app/state/llm_logs/<run>/generator_*.json` 发现
   `response_num_tokens = 8192`（8k 档位上限）、`response_length = 0`、耗时 ~66 s —— **Generator 的思考把 8k token 全部用完，返回空内容**，
   不是判分误判；
-- 用 32k 档位重跑同一提示（`.scratch/app_probe32`）：产出程序，几何检查全部通过，但触发
+- 用 32k 档位重跑同一提示（临时探针目录，已清理）：产出程序，几何检查全部通过，但触发
   `step_roundtrip_mismatch`——`volume_rel_error = 1.18e-6`，略高于 runner 的 1e-6 阈值（STEP 解析本身有效、bbox 误差 1e-7）。
 
 修复：
@@ -1130,6 +1130,22 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 - 前端：若当前展示的正是被删记录，清空输入框/代码/3D/检查/徽标为空白状态；展示其他记录时不受影响；
 - 测试：新增 `tests/cad/test_app_pipeline.py` 3 个用例（删除+保留 playbook、越界路径保护、未知 run_id）；
   `pytest tests/cad` → 266 passed；`node --check` 通过；临时服务验证 DELETE 返回 200、文件与索引清空、重复删除 404。
+
+---
+
+## Phase 9f — 清理冗余实验结果与 .scratch（2026-12-16）
+
+- `results/` 从 357.2 MB 降到 169.7 MB：删除 28 个已失效/临时目录（旧 10 条适应集实验
+  `experiment_v3`、`ablations_v3`、`experiment_v2`；旧预实验 `pre_experiment*`；旧跨族 `xfam_*`；
+  `b0_probe*`/`b0_ext*`/`probe_*` 探针；`smoke_*`/`demo_smoke`/`baseline_b0`/`experiments_*`/`quickstart` 等）；
+- 保留并作为论文结果的唯一来源：`experiment_clean20`（含适应目录/日志）、`clean_main`、`clean_ablations`、
+  `xfam2_plate2housing`、`xfam2_housing2plate`；
+- 清理前把 `clean_main`/`clean_ablations` 里指向旧目录的绝对路径改写为本地路径（否则删旧目录后
+  案例复查与 `recompute_metrics.py` 会找不到工作目录）；重算指标后数值不变；
+- `.scratch/` 清空（94.9 MB）；清理前把干净适应集与配置迁入 `data/curated/`：
+  `hard_adapt20_{train,val}.jsonl` + `hard_adapt20_config.json`、`xfam2_*` 适配/测试集与配置；
+- 文档与代码中的旧路径引用同步更新（`app/pipeline.find_seed_playbook`、各脚本示例、
+  `docs/APP.md`、`README.md`、`docs/EXPERIMENT_DRAFT.md`、`docs/PROGRESS.md`）。
 
 ---
 

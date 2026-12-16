@@ -98,11 +98,9 @@ def state_paths(state_dir: Path = STATE_DIR) -> Dict[str, Path]:
 
 
 def find_seed_playbook() -> Optional[Path]:
-    """Best available adapted playbook: clean rerun first, then experiment_v3, then smoke."""
+    """Best available adapted playbook: the clean rerun, else the committed snapshot."""
     patterns = (
         "results/experiment_clean20/B4/r*/adapt/**/final_playbook.txt",
-        "results/experiment_v3/B4/r*/adapt/**/final_playbook.txt",
-        "results/smoke_p5/**/final_playbook.txt",
     )
     for pattern in patterns:
         candidates = sorted(ROOT.glob(pattern))

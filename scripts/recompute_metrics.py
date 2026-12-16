@@ -3,7 +3,7 @@
 Usage::
 
     & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe scripts\\recompute_metrics.py `
-        --dirs results\\experiment_v3 results\\ablations_v3
+        --dirs results\\clean_main results\\clean_ablations
 
 Needed when the metric definition changes: the eval artifacts already contain
 everything, so only the derived metrics have to be recomputed.

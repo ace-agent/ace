@@ -3,7 +3,7 @@
 Usage::
 
     & C:\\ProgramData\\anaconda3\\envs\\cad_agent\\python.exe scripts\\build_results.py `
-        --out results\\experiment_v2 --title "Pre-experiment v2"
+        --out results\\clean_main --title "Experiment results"
 
 Reads ``<out>/results.jsonl`` (written by ``run_experiment.py``) and each
 ``<group>/r<k>/eval/cad_execution_summary.json`` to produce:

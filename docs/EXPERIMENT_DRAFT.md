@@ -180,8 +180,8 @@ B0 基线为 clean_main 的 3 次重复合并。
 
 1. 建立 **20 条干净适应集**（plate 10 / housing 10，与测试集零重叠，断言检查）；
 2. 重跑 B3/B4/A2/A3 × 2 次重复（`results/experiment_clean20/`），本文件第 4/5/7/8 节已全部换成干净结果；
-3. B0/B1/B2 不涉及适应，沿用 `experiment_v3` 的结果（3 次重复）；
-4. 旧的 10 条适应集结果保留在 `results/experiment_v3/`、`results/ablations_v3/`，仅作历史参考，不再引用。
+3. B0/B1/B2 不涉及适应，沿用其 3 次重复的参考运行（已复制到 `results/clean_main/`）；
+4. 旧的 10 条适应集结果（`results/experiment_v3/`、`results/ablations_v3/` 等 28 个目录）已于 2026-12-16 清理，不随结果保留。
 
 另外两个判分/指标问题也已修复：按轴线合并圆柱面 + 表面积守卫（避免等价构造被误判）；
 `graded_correct` 统一为「执行成功 ∧ 约束通过」（避免 STEP 往返无效被算通过）。
@@ -215,23 +215,25 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 & $py scripts\filter_tasks.py --input .scratch\hard40_new.jsonl --out .scratch\screen_hard40 `
     --name hard40 --attempts 3 --max-tokens 16384 --keep-min 0.32 --keep-max 0.68
 
-# 3) 五组对照 + 消融
-& $py scripts\run_experiment.py --out results\experiment_v3 --groups B0,B1,B2,B3,B4 `
+# 3) 干净适应组（20 条干净适应集，2 次重复）
+& $py scripts\run_experiment.py --out results\experiment_clean20 --groups B3,B4,A2,A3 `
     --repeats 2 --limit 28 --test-config data\curated\hard30_config.json `
-    --test-task-name curated_hard30 --adapt-config .scratch\hard_adapt_config.json --max-tokens 16384
-& $py scripts\run_experiment.py --out results\ablations_v3 --groups A2,A3 `
-    --repeats 2 --limit 28 --test-config data\curated\hard30_config.json `
-    --test-task-name curated_hard30 --adapt-config .scratch\hard_adapt_config.json --max-tokens 16384
+    --test-task-name curated_hard30 --adapt-config data\curated\hard_adapt20_config.json --max-tokens 16384
+#    B0/B1/B2 不需要适应：同样命令用 --groups B0,B1,B2 --repeats 3；
+#    论文表使用的汇编目录 results\clean_main / clean_ablations 是把这些 eval 目录复制汇总后
+#    用 scripts\recompute_metrics.py 重算得到。
 
 # 4) 结果表
-& $py scripts\build_results.py --out results\experiment_v3 `
+& $py scripts\build_results.py --out results\clean_main `
     --title "B0-B4 on 28 tasks" --test-config data\curated\hard30_config.json --write docs\RESULTS.md
+& $py scripts\build_ablation.py --main results\clean_main --ablations results\clean_ablations `
+    --test-config data\curated\hard30_config.json --write docs\RESULTS_ABLATION.md
 ```
 
 ## 11. 待补
 
 - 干净适应组的第 3 次重复（稳健性）；
 - 扩适应集（20→40 条）或扩测试集（28→40 条）看 A2/A3 是否会显著；
-- 跨族实验使用干净适应集重跑（见 `docs/RESULTS_XFAM.md` 的旧结果需更新）；
+- （已完成）跨族实验使用干净适应集重跑（`docs/RESULTS_XFAM.md`）；
 - 若审稿需要，补 B1/B2 于同一 28 条集（已有：B1 0.679、B2 0.482，各 2 次）；
 - Level 4 几何相似度（Chamfer/Hausdorff）作为补充判分。
