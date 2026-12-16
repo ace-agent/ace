@@ -61,6 +61,16 @@
                 <option value="default">快速（8k，简单零件）</option>
               </select>
             </label>
+            <label class="select" title="失败后会自动反思、整理 Playbook 并再次尝试，直到通过或达到上限">
+              <span class="switch-label">尝试上限</span>
+              <select id="attempts">
+                <option value="1">1 次</option>
+                <option value="2">2 次</option>
+                <option value="3" selected>3 次</option>
+                <option value="4">4 次</option>
+                <option value="5">5 次</option>
+              </select>
+            </label>
           </div>
 
           <button id="generate" class="primary">
@@ -160,6 +170,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=6"></script>
+  <script type="module" src="/static/app.js?v=7"></script>
 </body>
 </html>

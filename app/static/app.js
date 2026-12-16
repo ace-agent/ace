@@ -138,6 +138,10 @@ function renderBadges(record) {
   if (record.generator_empty) {
     badges.push('<span class="badge warn">Generator 返回空内容</span>');
   }
+  if (record.attempts && record.attempts.length > 1) {
+    const label = record.is_correct ? 'ok' : 'warn';
+    badges.push(`<span class="badge ${label}">尝试 ${record.attempts_used}/${record.max_attempts} 次${record.is_correct ? '（通过）' : '（未通过）'}</span>`);
+  }
   const geo = record.geometry || {};
   if (geo.is_valid === false) {
     badges.push('<span class="badge warn">BRep 无效</span>');
@@ -198,6 +202,18 @@ function renderChecks(record) {
   }).join('');
 
   let html = '';
+  const attempts = record.attempts || [];
+  if (attempts.length > 1) {
+    const rows = attempts.map((item) => `<tr>
+      <td class="name">第 ${item.attempt} 次</td>
+      <td class="${item.is_correct ? 'pass' : 'fail'}">${item.is_correct ? 'PASS' : 'FAIL'}</td>
+      <td class="val">${escapeHtml(STATUS_LABELS[item.status] || item.status || '')}</td>
+      <td class="val">${escapeHtml((item.failed_checks || []).join('、') || '—')}</td>
+    </tr>`).join('');
+    html += `<div class="pb-summary">尝试记录（最多 ${record.max_attempts} 次）</div>
+      <table class="check-table"><thead><tr><th>尝试</th><th>结果</th><th>状态</th><th>未通过项</th></tr></thead>
+      <tbody>${rows}</tbody></table>`;
+  }
   if (failed.length) {
     html += `<div class="pb-summary">未通过的检查：<b>${escapeHtml(failed.join('、'))}</b></div>`;
   }
@@ -327,6 +343,7 @@ async function generate() {
         instruction,
         adapt: $('adapt').checked,
         profile: $('profile').value,
+        attempts: parseInt($('attempts').value, 10) || 1,
       }),
     });
     payload = await response.json();

@@ -94,6 +94,11 @@ async def api_generate(request: web.Request) -> web.Response:
 
     adapt = bool(payload.get("adapt", True))
     profile = str(payload.get("profile") or "default")
+    try:
+        attempts = int(payload.get("attempts", 3))
+    except (TypeError, ValueError):
+        attempts = 3
+    attempts = max(1, min(attempts, 8))
     state_dir = Path(request.app["state_dir"])
 
     job = JOBS.create()
@@ -114,6 +119,7 @@ async def api_generate(request: web.Request) -> web.Response:
                 profile=profile,
                 state_dir=state_dir,
                 progress=progress,
+                max_attempts=attempts,
             )
             job["result"] = result
             job["state"] = "done"
@@ -131,6 +137,7 @@ async def api_generate(request: web.Request) -> web.Response:
                         "instruction": instruction,
                         "adapt": adapt,
                         "profile": profile,
+                        "attempts": attempts,
                         "error": job["error"],
                     }, ensure_ascii=False) + "\n")
             except OSError:

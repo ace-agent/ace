@@ -3,6 +3,8 @@
 import json
 from pathlib import Path
 
+import pytest
+
 from app import pipeline
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -129,3 +131,160 @@ def test_delete_unknown_run_raises(cad_workdir):
     pipeline.ensure_state(state_dir)
     with pytest.raises(KeyError):
         pipeline.delete_run("no-such-run", state_dir)
+
+
+class _FakeProcessor:
+    def __init__(self, *args, **kwargs):
+        self.workdir = Path(kwargs.get("run_root") or ".") / "fake"
+
+    def process_task_data(self, tasks):
+        return [{"question": "q", "context": "c", "target": "t"}]
+
+    def answer_is_correct(self, program, target):
+        return program == "GOOD"
+
+    def evidence_for(self, program, target):
+        ok = program == "GOOD"
+        return {
+            "status": "success" if ok else "kernel_operation_failed",
+            "failure_type": None if ok else "kernel_operation_failed",
+            "report": {"shape": {}, "topology": {}},
+            "constraints": {"passed": ok, "checks": [], "failed_checks": [] if ok else ["volume"]},
+            "workdir": str(self.workdir),
+            "step_path": None,
+            "roundtrip": None,
+        }
+
+
+def _fake_reflector_cls(log):
+    class _FakeReflector:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def reflect(self, **kwargs):
+            log.append("reflect")
+            payload = {"reasoning": "r", "observations": [], "lessons": [],
+                       "recommended_delta": [], "bullet_tags": []}
+            return json.dumps(payload), [], {"prompt_num_tokens": 3, "response_num_tokens": 2}
+
+    return _FakeReflector
+
+
+def _fake_curator_cls(log):
+    class _FakeCurator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def curate(self, current_playbook, recent_reflection, **kwargs):
+            log.append("curate")
+            operations = [{"id": "cfs-99999", "type": "add", "section": "CAD_FEATURE_STRATEGIES",
+                           "content": "test rule"}]
+            return current_playbook, 1, operations, {}
+
+        def quality_report(self, playbook):
+            return {"entries_total": 1, "non_parametric_rate": 0.0}
+
+    return _FakeCurator
+
+
+def test_generate_and_adapt_retries_with_reflection_then_succeeds(cad_workdir, monkeypatch):
+    state_dir = cad_workdir / "state"
+    calls = {"gen": 0, "reflections": [], "log": []}
+
+    class _FakeGenerator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate(self, **kwargs):
+            calls["gen"] += 1
+            calls["reflections"].append(kwargs.get("reflection"))
+            program = "BAD" if calls["gen"] == 1 else "GOOD"
+            payload = {"reasoning": "r", "plan": [], "bullet_ids": [],
+                       "final_answer": program}
+            return json.dumps(payload), [], {"prompt_num_tokens": 2, "response_num_tokens": 1}
+
+    monkeypatch.setattr(pipeline.utils, "initialize_clients", lambda provider: (None, None, None))
+    monkeypatch.setattr(pipeline, "DataProcessor", _FakeProcessor)
+    monkeypatch.setattr(pipeline, "Generator", _FakeGenerator)
+    monkeypatch.setattr(pipeline, "CadReflector", _fake_reflector_cls(calls["log"]))
+    monkeypatch.setattr(pipeline, "CadCurator", _fake_curator_cls(calls["log"]))
+
+    record = pipeline.generate_and_adapt("make a plate", adapt=True, state_dir=state_dir,
+                                         max_attempts=3)
+
+    assert calls["gen"] == 2
+    assert record["attempts_used"] == 2
+    assert record["max_attempts"] == 3
+    assert record["is_correct"] is True
+    assert len(record["attempts"]) == 2
+    assert record["attempts"][0]["is_correct"] is False
+    assert record["attempts"][1]["is_correct"] is True
+    assert calls["reflections"][0] == "(empty)"
+    assert calls["reflections"][1] != "(empty)"
+    assert calls["log"].count("reflect") == 2
+    assert calls["log"].count("curate") == 2
+    assert record["playbook"]["operations"]
+
+
+def test_generate_and_adapt_exhausts_attempts_and_marks_failure(cad_workdir, monkeypatch):
+    state_dir = cad_workdir / "state"
+    calls = {"gen": 0, "log": []}
+
+    class _FakeGenerator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate(self, **kwargs):
+            calls["gen"] += 1
+            payload = {"reasoning": "r", "plan": [], "bullet_ids": [],
+                       "final_answer": "BAD"}
+            return json.dumps(payload), [], {}
+
+    monkeypatch.setattr(pipeline.utils, "initialize_clients", lambda provider: (None, None, None))
+    monkeypatch.setattr(pipeline, "DataProcessor", _FakeProcessor)
+    monkeypatch.setattr(pipeline, "Generator", _FakeGenerator)
+    monkeypatch.setattr(pipeline, "CadReflector", _fake_reflector_cls(calls["log"]))
+    monkeypatch.setattr(pipeline, "CadCurator", _fake_curator_cls(calls["log"]))
+
+    record = pipeline.generate_and_adapt("make a mug", adapt=True, state_dir=state_dir,
+                                         max_attempts=2)
+
+    assert calls["gen"] == 2
+    assert record["attempts_used"] == 2
+    assert record["is_correct"] is False
+    assert "已尝试 2 次仍未通过" in (record["hint"] or "")
+
+
+def test_generate_and_adapt_without_adaptation_still_retries(cad_workdir, monkeypatch):
+    state_dir = cad_workdir / "state"
+    calls = {"gen": 0, "reflections": []}
+
+    class _FakeGenerator:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def generate(self, **kwargs):
+            calls["gen"] += 1
+            calls["reflections"].append(kwargs.get("reflection"))
+            payload = {"reasoning": "r", "plan": [], "bullet_ids": [],
+                       "final_answer": "BAD" if calls["gen"] == 1 else "GOOD"}
+            return json.dumps(payload), [], {}
+
+    monkeypatch.setattr(pipeline.utils, "initialize_clients", lambda provider: (None, None, None))
+    monkeypatch.setattr(pipeline, "DataProcessor", _FakeProcessor)
+    monkeypatch.setattr(pipeline, "Generator", _FakeGenerator)
+
+    record = pipeline.generate_and_adapt("make a plate", adapt=False, state_dir=state_dir,
+                                         max_attempts=2)
+
+    assert calls["gen"] == 2
+    assert record["is_correct"] is True
+    assert record["playbook"] == {"enabled": False}
+    assert "Previous attempt failed" in (calls["reflections"][1] or "")
+
+
+def test_hint_mentions_attempts_only_after_repeated_failure():
+    assert pipeline._hint_for("kernel_operation_failed", False, "p", False, 3).startswith(
+        "已尝试 3 次仍未通过"
+    )
+    assert pipeline._hint_for("success", False, "p", True, 3) is None

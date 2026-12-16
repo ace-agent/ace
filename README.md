@@ -227,8 +227,8 @@ python -m app.server --port 8000
 
 ### 界面功能
 
-- 左侧：自然语言输入框、示例提示、**在线更新 Playbook** 开关、模型档位（8k / 32k）、生成按钮（`Ctrl+Enter`）、
-  实时进度阶段、结果徽标、历史记录（点击可回看）
+- 左侧：自然语言输入框、示例提示、**在线更新 Playbook** 开关、模型档位（8k / 32k）、**尝试上限（1–5，默认 3）**、
+  生成按钮（`Ctrl+Enter`）、实时进度阶段、结果徽标、历史记录（点击可回看）
 - 顶部：**「历史记录」按钮**（弹出列表）——每条显示一次以往执行的时间、通过状态与输入摘要（截断加省略号）；
   点击任意条目即可回看该次的输入、CadQuery 代码、3D 模型与检查结果；每条记录右上角 `×` 可删除该条
   （删除其记录与程序/模型/日志文件；**Playbook 中已经学到的经验保留**）
@@ -242,8 +242,9 @@ python -m app.server --port 8000
   Playbook，得到已适应快照（`results/.../final_playbook.txt`）。
 - **首次打开应用**：`app/pipeline.py` 从最新已适应快照初始化（`results/experiment_clean20/...`；
   没有时回退到仓库内 `app/seed/playbook.txt` 快照）。
-- **online adaptation（使用阶段）**：每次请求 = 一次 ACE step：Generator → 沙箱执行 → 几何检查 →
-  证据 brief → Reflector（引用校验）→ Curator（去重/晋升/淘汰/剪枝）→ 写回 `app/state/playbook.txt`。
+- **online adaptation（使用阶段）**：每次尝试 = 一次 ACE step：Generator → 沙箱执行 → 几何检查 →
+  证据 brief → Reflector（引用校验）→ Curator（去重/晋升/淘汰/剪枝）→ 写回 `app/state/playbook.txt`；
+  失败会自动带着 reflection 与更新后的 Playbook 重试，直到通过或达到「尝试上限」。
 - **隔离**：应用状态全部在 `app/state/`；实验产物在 `results/`；两者互不读写。
   用户使用**不会改变**任何已跑实验的结果。若要用应用学到的新经验做实验，需要显式把
   `app/state/playbook.txt` 作为 `--initial_playbook_path` 传入。

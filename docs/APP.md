@@ -1,8 +1,8 @@
 # ACE4CAD Studio（Web 前端 / 应用）
 
 一个本地运行的 Web 应用：输入一段自然语言描述 → 生成 CadQuery 程序 → 在沙箱中执行并做几何检查 →
-给出渲染后的 3D 模型（可旋转/缩放/平移）与 CadQuery 代码；开启「在线更新 Playbook」时，每次生成
-还会像 ACE 一样做一次反思与整理，把经验写回该应用的 Playbook。
+给出渲染后的 3D 模型（可旋转/缩放/平移）与 CadQuery 代码；开启「在线更新 Playbook」时，每次尝试
+都会像 ACE 一样做一次反思与整理，把经验写回该应用的 Playbook；未通过检查会自动重试（可设置尝试上限）。
 
 ## 启动
 
@@ -18,12 +18,13 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 - `--reseed`：用最新的已适应 Playbook 快照覆盖应用 Playbook
 - 需要 `.env` 里的 `DEEPSEEK_API_KEY`（沿用实验配置）
 
-> 建议在实验（`scripts/run_experiment.py`）跑批时不要大量使用本应用：每次在线更新会额外消耗
-> 2 次 LLM 调用（Reflector + Curator），会挤占 API 额度、拖慢后台实验。
+> 建议在实验（`scripts/run_experiment.py`）跑批时不要大量使用本应用：在线更新开启时，**每次尝试**
+> 额外消耗 2 次 LLM 调用（Reflector + Curator）；若设置「尝试上限 = 3」且前两次均失败，一次请求
+> 最多会有 3 次生成 + 3 次反思 + 3 次整理，会挤占 API 额度、拖慢后台实验。
 
 ## 界面
 
-- 左侧：输入框、示例提示、在线更新开关、模型档位（8k / 32k）、生成按钮、进度与结果徽标、历史记录
+- 左侧：输入框、示例提示、在线更新开关、模型档位（8k / 32k）、**尝试上限（1–5 次，默认 3）**、生成按钮、进度与结果徽标、历史记录
 - 右侧：3D 预览（three.js，鼠标左键旋转 / 右键平移 / 滚轮缩放；含线框、自适应视图、重置视角），
   下方三个标签页：CadQuery 代码、几何检查、Playbook 更新
 - 顶部：当前 Playbook 条目数
@@ -31,25 +32,40 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 ## 处理链路（一次请求 = 一个 ACE step）
 
 ```
-instruction
-  │  Generator（复用 CAD_GENERATOR_PROMPT）
-  ▼
-CadQuery 程序
-  │  cadkit 沙箱子进程执行 + Level 0–3 几何检查
-  ▼
-几何报告 / STEP / STL
-  │  build_reflection_brief → evidence_refs
-  ▼
-Reflector（CadReflector，证据引用校验）
-  │  bullet tags（helpful/harmful）+ reflection
-  ▼
-Curator（CadCurator + PlaybookStore：去重 / 晋升 / 淘汰 / 剪枝 + sidecar/audit）
-  ▼
-app/state/playbook.txt（下一次生成就会用到）
+attempt = 1 .. max_attempts
+┌──────────────────────────────────────────────────────┐
+│ instruction (+ 上一次的 reflection)                   │
+│   │  Generator（复用 CAD_GENERATOR_PROMPT）            │
+│   ▼                                                  │
+│ CadQuery 程序                                        │
+│   │  cadkit 沙箱子进程执行 + Level 0–3 几何检查        │
+│   ▼                                                  │
+│ 几何报告 / STEP / STL                                │
+│   │  build_reflection_brief → evidence_refs          │
+│   ▼                                                  │
+│ Reflector（CadReflector，证据引用校验）                │
+│   │  bullet tags（helpful/harmful）+ reflection      │
+│   ▼                                                  │
+│ Curator（CadCurator + PlaybookStore：去重/晋升/淘汰/剪枝）│
+│   ▼                                                  │
+│ app/state/playbook.txt（下一次尝试就会用到）            │
+└──────────────────────────────────────────────────────┘
+  通过 → 结束（成功）；失败且未达上限 → 用新 Playbook + reflection 再次尝试；
+  达到上限仍未通过 → 记为失败（历史记录里保留每次尝试的状态）
 ```
 
 没有 ground truth：应用使用无 GT 的 Reflector/Curator prompt，并把几何 brief（`verdict`、执行状态、
 检查失败项、拓扑/包围盒/体积）作为证据。
+
+### 失败重试
+
+- 「尝试上限」可选 1–5（默认 3）。某次尝试未通过（执行失败或几何检查不满足）时，若在线更新开启：
+  先 Reflector 基于本次几何证据反思 → Curator 更新 Playbook → 下一次 Generator 同时拿到
+  **reflection 文本和更新后的 Playbook** 再生成；达到上限仍未通过才记为失败；
+- 若关闭在线更新：不做反思/整理，但把上一次失败的状态/异常/检查失败项作为简短反馈放入
+  Generator 的 Reflection 槽位，再试（上限同样生效）；
+- 历史记录里会保存 `attempts`（每次尝试的状态/是否通过/失败项/工作目录）与 `attempts_used` /
+  `max_attempts`；界面徽标显示「尝试 2/3 次」，几何检查页顶部列出每次尝试的结果。
 
 ## 与 ACE 的 offline / online adaptation 关系
 

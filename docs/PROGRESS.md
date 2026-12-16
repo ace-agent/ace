@@ -1149,6 +1149,25 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9g — 前端失败自动重试（2026-12-16）
+
+- `app/pipeline.generate_and_adapt(..., max_attempts=3)`：最多尝试 N 次（1–8，界面 1–5）；
+  每次未通过（执行失败或几何检查不满足）→ Reflector 反思 → Curator 整理 Playbook → 下一次 Generator
+  同时拿到 reflection 文本与更新后的 Playbook 再生成；达到上限仍未通过才记为失败；
+- 关闭「在线更新 Playbook」时仍可重试：把上次失败状态/异常/失败检查项作为简短反馈放进 Generator 的
+  Reflection 槽位（不调用 Reflector/Curator）；
+- 记录新增 `max_attempts` / `attempts_used` / `attempts`（每次状态、是否通过、失败项、工作目录、耗时）；
+  徽标显示「尝试 k/N 次」，几何检查页列出每次尝试结果；
+- 服务端 `/api/generate` 接受 `attempts`（默认 3，限制 1–8）；界面新增「尝试上限」下拉（默认 3）；
+- 测试：mock 生成器/反思/整理验证重试与上限（3 个用例 + hint 单测）→ `pytest tests/cad` 全绿；
+  临时服务实测 `attempts=2` 的请求 `attempts_used=1/2`；
+- 后端适应阶段行为（ACE `_train_single_sample`）：失败时 `for round in range(max_num_rounds)`：
+  每轮 Reflector → 用 reflection 再生成同一案例；之后（`step % curator_frequency == 0`）Curator 整理；
+  再对同一样本做一次 post-curator 生成（记录用）后进入下一条。实验的适应命令设 `--max_num_rounds 1`、
+  `--curator_frequency 1`，即每个失败样本先做 1 轮「反思→重生成」，再整理 Playbook，然后进入下一条。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
