@@ -176,7 +176,6 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 - 提交的种子（`app/seed/playbook.txt`）是从 B4 适应结果复制而来的快照；
 - 种子只初始化一次；之后的在线更新持续累积在 `app/state/`；可用
   `& $py -m app.server --reseed` 用最新 `results/experiment_clean20` 适应结果重新初始化。
-- 种子只初始化一次；之后的在线更新持续累积在 `app/state/`。
 
 ## 文件
 
