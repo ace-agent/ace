@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>ACE4CAD Studio</title>
-  <link rel="stylesheet" href="/static/styles.css?v=2" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
   <script type="importmap">
     {"imports": {"three": "/static/vendor/three.module.js"}}
   </script>
@@ -31,6 +31,7 @@
         </div>
       </div>
       <div class="top-actions">
+        <button class="ghost" id="historyBtn" title="查看以往的执行记录">历史记录</button>
         <span class="pill" id="playbookBadge" title="当前 Playbook 条目数">Playbook 加载中…</span>
         <button class="ghost" id="refreshPlaybook" title="刷新 Playbook 信息">刷新</button>
       </div>
@@ -143,6 +144,22 @@
     </main>
   </div>
 
-  <script type="module" src="/static/app.js?v=2"></script>
+  <div class="modal-backdrop" id="historyModal" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+      <div class="modal-head">
+        <div>
+          <h2 id="historyModalTitle">历史记录</h2>
+          <p class="hint">点击一条记录，查看该次执行的输入、CadQuery 代码与 3D 模型</p>
+        </div>
+        <div class="modal-actions">
+          <button class="ghost small" id="historyRefresh" title="刷新列表">刷新</button>
+          <button class="ghost small" id="historyClose" title="关闭">关闭</button>
+        </div>
+      </div>
+      <div class="history-modal-list" id="historyModalList"></div>
+    </div>
+  </div>
+
+  <script type="module" src="/static/app.js?v=3"></script>
 </body>
 </html>

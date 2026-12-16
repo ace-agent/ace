@@ -122,6 +122,14 @@ function renderBadges(record) {
   box.hidden = false;
 }
 
+function truncateText(text, limit = 52) {
+  const clean = String(text || '').replace(/\s+/g, ' ').trim();
+  return clean.length > limit ? `${clean.slice(0, limit)}…` : clean;
+}
+
+const VIEWER_EMPTY_DEFAULT = '在左侧输入零件描述并点击「生成 CAD 模型」';
+const VIEWER_EMPTY_NO_MODEL = '没有生成可预览的模型（程序未能产出有效实体）。';
+
 /* ---------------------------------------------------------------- viewer */
 function renderGeometryStats(record) {
   const geo = record.geometry || {};
@@ -235,20 +243,24 @@ async function renderRecord(record) {
   renderPlaybookUpdate(record);
 
   const empty = $('viewerEmpty');
+  const emptyText = empty.querySelector('p');
   if (record.stl_url) {
     try {
       setProgress('meshing', '正在加载 3D 预览…');
       await state.viewer.loadURL(record.stl_url);
       empty.style.display = 'none';
+      emptyText.textContent = VIEWER_EMPTY_DEFAULT;
     } catch (err) {
+      state.viewer.clear();
       empty.style.display = 'flex';
-      empty.querySelector('p').textContent = `3D 预览加载失败：${err.message || err}`;
+      emptyText.textContent = `3D 预览加载失败：${err.message || err}`;
     } finally {
       hideProgress();
     }
   } else {
+    state.viewer.clear();
     empty.style.display = 'flex';
-    empty.querySelector('p').textContent = '没有生成可预览的模型（程序未能产出有效实体）。';
+    emptyText.textContent = VIEWER_EMPTY_NO_MODEL;
   }
   await loadPlaybookBadge();
 }
@@ -323,39 +335,58 @@ async function pollJob(jobId) {
 }
 
 /* ------------------------------------------------------------- history */
+function historyItemHtml(item) {
+  const ok = item.is_correct;
+  const time = (item.created_at || '').replace('T', ' ').replace(/\+.*$/, '');
+  const active = state.currentRecord && state.currentRecord.run_id === item.run_id ? ' active' : '';
+  const full = String(item.instruction || '').replace(/\s+/g, ' ').trim();
+  return `<div class="history-item${active}" data-run="${escapeHtml(item.run_id)}" title="${escapeHtml(full)}">
+    <div class="h-top">
+      <span class="h-time">${escapeHtml(time)}</span>
+      <span class="h-status ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>
+    </div>
+    <div class="h-text">${escapeHtml(truncateText(full))}</div>
+  </div>`;
+}
+
+function renderHistoryList(container, items) {
+  if (!container) return;
+  if (!items.length) {
+    container.innerHTML = '<div class="empty">还没有生成记录</div>';
+    return;
+  }
+  container.innerHTML = items.map(historyItemHtml).join('');
+  container.querySelectorAll('.history-item').forEach((node) => {
+    node.addEventListener('click', () => openRun(node.dataset.run));
+  });
+}
+
 async function loadHistory() {
   try {
     const response = await fetch('/api/history');
     const payload = await response.json();
     const items = payload.items || [];
-    const list = $('historyList');
+    state.history = items;
     $('historyCount').textContent = items.length ? `${items.length} 条` : '';
-    if (!items.length) {
-      list.innerHTML = '<div class="empty">还没有生成记录</div>';
-      return;
-    }
-    list.innerHTML = items.map((item) => {
-      const ok = item.is_correct;
-      const time = (item.created_at || '').replace('T', ' ').replace(/\+.*$/, '');
-      const active = state.currentRecord && state.currentRecord.run_id === item.run_id ? ' active' : '';
-      return `<div class="history-item${active}" data-run="${escapeHtml(item.run_id)}">
-        <div class="h-top">
-          <span class="h-time">${escapeHtml(time)}</span>
-          <span class="h-status ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>
-        </div>
-        <div class="h-text">${escapeHtml(item.instruction || '')}</div>
-      </div>`;
-    }).join('');
-    list.querySelectorAll('.history-item').forEach((node) => {
-      node.addEventListener('click', () => openRun(node.dataset.run));
-    });
+    renderHistoryList($('historyList'), items);
+    renderHistoryList($('historyModalList'), items);
   } catch (err) {
     // keep the previous list on transient errors
     console.warn('history load failed', err);
   }
 }
 
+function openHistoryModal() {
+  $('historyModal').hidden = false;
+  loadHistory();
+}
+
+function closeHistoryModal() {
+  $('historyModal').hidden = true;
+}
+
 async function openRun(runId) {
+  closeHistoryModal();
   try {
     const response = await fetch(`/api/runs/${runId}`);
     const record = await response.json();
@@ -408,6 +439,15 @@ function init() {
 
   $('generate').addEventListener('click', generate);
   $('refreshPlaybook').addEventListener('click', loadPlaybookBadge);
+  $('historyBtn').addEventListener('click', openHistoryModal);
+  $('historyClose').addEventListener('click', closeHistoryModal);
+  $('historyRefresh').addEventListener('click', loadHistory);
+  $('historyModal').addEventListener('click', (event) => {
+    if (event.target === $('historyModal')) closeHistoryModal();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !$('historyModal').hidden) closeHistoryModal();
+  });
 
   document.querySelectorAll('.tab').forEach((tab) => {
     tab.addEventListener('click', () => switchTab(tab.dataset.tab));

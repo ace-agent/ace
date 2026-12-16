@@ -490,3 +490,47 @@ pre.code code { font-family: inherit; }
   .sidebar { overflow: visible; }
   .viewer-wrap { height: 340px; }
 }
+
+/* ---------------- history modal ---------------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: rgba(3, 8, 18, 0.66);
+  backdrop-filter: blur(8px);
+}
+.modal {
+  width: min(720px, 100%);
+  max-height: min(78vh, 760px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 18px;
+  border: 1px solid var(--line);
+  background: linear-gradient(180deg, #0e1628, #0a1120);
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.95);
+  overflow: hidden;
+}
+.modal-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 18px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.modal-head h2 { margin: 0 0 2px; font-size: 15px; }
+.modal-head .hint { margin: 0; }
+.modal-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.history-modal-list {
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px 14px;
+}
+.history-modal-list .history-item { background: rgba(255, 255, 255, 0.03); }
+.history-modal-list .history-item .h-text { -webkit-line-clamp: 1; }
