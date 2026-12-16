@@ -1,0 +1,27 @@
+# 开发/测试依赖（运行测试 + 可选扩展）
+#
+# 安装：
+#   python -m pip install -r requirements-dev.txt
+#
+# 说明：测试用 pytest；其余为可选功能，不影响主流程（CAD 生成 / 实验 / Web UI）。
+# 上游 ACE 的「子弹点分析器」(ace/core/bulletpoint_analyzer.py) 会尝试导入
+# sentence-transformers / faiss / scikit-learn，缺省时会打印警告并自动跳过。
+# together / sambanova 仅在把 api_provider 换成对应供应商时才需要；
+# datasets 只被 eval/mind2web* 的数据准备脚本使用。
+
+-r requirements.txt
+
+# --- 测试 ---
+pytest>=8.0
+
+# --- 可选：ace/core/bulletpoint_analyzer.py ---
+faiss-cpu>=1.7.4
+sentence-transformers>=2.2.0
+scikit-learn>=1.0.0
+
+# --- 可选：上游 ACE 的其他模型供应商 ---
+together>=1.0.0
+sambanova>=1.0.0
+
+# --- 可选：eval/mind2web* 数据准备 ---
+datasets

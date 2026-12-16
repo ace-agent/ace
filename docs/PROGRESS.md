@@ -1065,6 +1065,19 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9 — 打包与新用户 README（2026-12-16）
+
+- 新增 `requirements.txt`（运行时：cadquery==2.8.0、openai、python-dotenv、tiktoken、aiohttp）
+  与 `requirements-dev.txt`（pytest + 可选扩展 faiss/sentence-transformers/scikit-learn/together/sambanova/datasets）；
+- 新增根目录 `README.md`：项目介绍、与上游 ACE 的区别、实验结果摘要、目录结构、conda / venv 安装、
+  `.env` 配置、**Web UI** 与 **命令行/实验** 两种使用方式、测试、数据说明、文档导航、常见问题；
+- 上游 ACE 原始 README 移到 `docs/README_ACE.md`（修正相对链接，加归档说明）；
+- `.python-version` 改为 3.11（与实测环境 3.11.18 一致）；
+- 已验证：pip install --dry-run 解析通过、README 的 quickstart 命令（1 条任务）可用、
+  `run_experiment.py` 示例命令 dry-run 通过、`pytest tests/cad` → 263 passed。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
