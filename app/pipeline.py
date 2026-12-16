@@ -522,6 +522,68 @@ def find_run(run_id: str, state_dir: Path = STATE_DIR) -> Optional[Dict[str, Any
     return None
 
 
+def _within(path: Path, root: Path) -> bool:
+    """True when ``path`` is inside ``root`` (resolved, strict descendant)."""
+    try:
+        path = path.resolve()
+        root = root.resolve()
+    except OSError:
+        return False
+    return path != root and root in path.parents
+
+
+def delete_run(run_id: str, state_dir: Path = STATE_DIR) -> Dict[str, Any]:
+    """Remove one history record and its files (workdir + llm logs).
+
+    Deliberately does **not** touch the playbook / sidecar / audit files: the
+    experience gained from the run is a persistent effect and stays.
+    Paths outside the app state directory are never deleted.
+    """
+    paths = state_paths(state_dir)
+    index = paths["index"]
+    if not index.exists():
+        raise KeyError(run_id)
+
+    kept: List[str] = []
+    target: Optional[Dict[str, Any]] = None
+    for line in index.read_text(encoding="utf-8-sig").splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            record = json.loads(line)
+        except ValueError:
+            continue
+        if record.get("run_id") == run_id:
+            target = record
+        else:
+            kept.append(line)
+    if target is None:
+        raise KeyError(run_id)
+
+    removed: List[str] = []
+    root = paths["dir"]
+    workdir = Path(target.get("workdir") or "")
+    if target.get("workdir") and _within(workdir, root) and workdir.exists():
+        shutil.rmtree(workdir, ignore_errors=True)
+        removed.append(str(workdir))
+        parent = workdir.parent
+        if parent.exists() and not any(parent.iterdir()):
+            try:
+                parent.rmdir()
+                removed.append(str(parent))
+            except OSError:
+                pass
+
+    llm_dir = Path(target.get("llm_log_dir") or (root / "llm_logs" / run_id))
+    if _within(llm_dir, root) and llm_dir.exists():
+        shutil.rmtree(llm_dir, ignore_errors=True)
+        removed.append(str(llm_dir))
+
+    index.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+    return {"run_id": run_id, "deleted": True, "removed_paths": removed, "remaining": len(kept)}
+
+
 def load_playbook_summary(state_dir: Path = STATE_DIR) -> Dict[str, Any]:
     paths = ensure_state(state_dir)
     text = read_playbook(paths)

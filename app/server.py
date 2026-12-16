@@ -180,6 +180,18 @@ async def api_run(request: web.Request) -> web.Response:
     return web.json_response(record)
 
 
+async def api_delete_run(request: web.Request) -> web.Response:
+    state_dir = Path(request.app["state_dir"])
+    run_id = request.match_info["run_id"]
+    try:
+        result = await asyncio.to_thread(pipeline.delete_run, run_id, state_dir)
+    except KeyError:
+        return web.json_response({"error": "run not found"}, status=404)
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({"error": f"{type(exc).__name__}: {exc}"}, status=500)
+    return web.json_response(result)
+
+
 async def api_run_file(request: web.Request) -> web.Response:
     state_dir = Path(request.app["state_dir"])
     record = pipeline.find_run(request.match_info["run_id"], state_dir)
@@ -212,6 +224,7 @@ def create_app(state_dir: Path) -> web.Application:
             web.get("/api/playbook", api_playbook),
             web.get("/api/history", api_history),
             web.get("/api/runs/{run_id}", api_run),
+            web.delete("/api/runs/{run_id}", api_delete_run),
             web.get("/api/runs/{run_id}/{filename}", api_run_file),
         ]
     )

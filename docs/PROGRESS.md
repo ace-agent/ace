@@ -1121,6 +1121,18 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9e — 前端历史记录删除（2026-12-16）
+
+- 历史记录（弹窗 + 左侧列表）每条右上角新增 `×` 删除按钮，确认后调用 `DELETE /api/runs/{run_id}`；
+- 后端 `pipeline.delete_run()`：从 `runs_index.jsonl` 移除记录，删除 `runs/app-<run_id>/` 与 `llm_logs/<run_id>/`；
+  **不触碰** `playbook.txt`/`playbook_meta.jsonl`/`playbook_audit.jsonl`（保留经验），也不触碰 `errors.jsonl`；
+  删除前做路径归属校验（只删 `app/state/` 内部文件）；
+- 前端：若当前展示的正是被删记录，清空输入框/代码/3D/检查/徽标为空白状态；展示其他记录时不受影响；
+- 测试：新增 `tests/cad/test_app_pipeline.py` 3 个用例（删除+保留 playbook、越界路径保护、未知 run_id）；
+  `pytest tests/cad` → 266 passed；`node --check` 通过；临时服务验证 DELETE 返回 200、文件与索引清空、重复删除 404。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。

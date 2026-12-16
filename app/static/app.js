@@ -380,7 +380,10 @@ function historyItemHtml(item) {
   return `<div class="history-item${active}" data-run="${escapeHtml(item.run_id)}" title="${escapeHtml(full)}">
     <div class="h-top">
       <span class="h-time">${escapeHtml(time)}</span>
-      <span class="h-status ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>
+      <span class="h-right">
+        <span class="h-status ${ok ? 'ok' : 'bad'}">${ok ? '通过' : '未通过'}</span>
+        <button class="history-delete" data-delete="${escapeHtml(item.run_id)}" title="删除这条记录" aria-label="删除">×</button>
+      </span>
     </div>
     <div class="h-text">${escapeHtml(truncateText(full))}</div>
   </div>`;
@@ -396,6 +399,50 @@ function renderHistoryList(container, items) {
   container.querySelectorAll('.history-item').forEach((node) => {
     node.addEventListener('click', () => openRun(node.dataset.run));
   });
+  container.querySelectorAll('.history-delete').forEach((button) => {
+    button.addEventListener('click', (event) => {
+      event.stopPropagation();
+      deleteRun(button.dataset.delete);
+    });
+  });
+}
+
+function resetViewState() {
+  const displayed = state.currentRecord;
+  if (displayed && $('instruction').value.trim() === String(displayed.instruction || '').trim()) {
+    $('instruction').value = '';
+  }
+  state.currentRecord = null;
+  state.viewer.clear();
+  $('codeView').textContent = '生成后这里显示 CadQuery 程序。';
+  $('downloadCode').hidden = true;
+  $('downloadStep').hidden = true;
+  $('checksView').innerHTML = '<div class="checks-empty">生成后这里显示几何检查结果。</div>';
+  $('playbookUpdate').innerHTML = '<div class="checks-empty">生成后这里显示 Playbook 的变化。</div>';
+  const stats = $('geoStats');
+  stats.style.display = 'none';
+  stats.innerHTML = '';
+  $('resultBadges').hidden = true;
+  $('resultBadges').innerHTML = '';
+  const empty = $('viewerEmpty');
+  empty.style.display = 'flex';
+  empty.querySelector('p').textContent = VIEWER_EMPTY_DEFAULT;
+  hideError();
+  hideProgress();
+  document.querySelectorAll('.history-item').forEach((node) => node.classList.remove('active'));
+}
+
+async function deleteRun(runId) {
+  if (!window.confirm('删除这条历史记录及其程序/模型/日志文件？\n（不会撤销它对 Playbook 的影响）')) return;
+  try {
+    const response = await fetch(`/api/runs/${encodeURIComponent(runId)}`, { method: 'DELETE' });
+    const payload = await response.json();
+    if (!response.ok) throw new Error(payload.error || `HTTP ${response.status}`);
+    if (state.currentRecord && state.currentRecord.run_id === runId) resetViewState();
+    await loadHistory();
+  } catch (err) {
+    showError(`删除失败：${err.message || err}`);
+  }
 }
 
 async function loadHistory() {

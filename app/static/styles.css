@@ -540,3 +540,13 @@ pre.code code { font-family: inherit; }
 }
 .history-modal-list .history-item { background: rgba(255, 255, 255, 0.03); }
 .history-modal-list .history-item .h-text { -webkit-line-clamp: 1; }
+
+.h-right { display: flex; align-items: center; gap: 6px; }
+.history-delete {
+  width: 22px; height: 22px; padding: 0; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+  border: 1px solid transparent; border-radius: 7px;
+  background: transparent; color: var(--dim); font-size: 15px; cursor: pointer;
+  transition: all 0.15s ease;
+}
+.history-delete:hover { color: #fecaca; border-color: rgba(248, 113, 113, 0.35); background: rgba(248, 113, 113, 0.12); }

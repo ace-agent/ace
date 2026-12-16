@@ -71,3 +71,61 @@ def test_seed_playbook_is_available_in_repo():
     seed = REPO_ROOT / "app" / "seed" / "playbook.txt"
     assert seed.exists()
     assert "## CAD_" in seed.read_text(encoding="utf-8")
+
+
+def _seed_history(state_dir, run_id, workdir, llm_dir):
+    paths = pipeline.ensure_state(state_dir)
+    paths["index"].write_text(
+        json.dumps({"run_id": run_id, "instruction": "x", "workdir": str(workdir),
+                    "llm_log_dir": str(llm_dir)}) + "\n",
+        encoding="utf-8",
+    )
+    (paths["runs"] / f"app-{run_id}").mkdir(parents=True, exist_ok=True)
+    return paths
+
+
+def test_delete_run_removes_files_and_index_but_keeps_playbook(cad_workdir):
+    state_dir = cad_workdir / "state"
+    run_id = "20260101-000000-abcdef"
+    workdir = cad_workdir / "state" / "runs" / f"app-{run_id}" / "abcd1234"
+    workdir.mkdir(parents=True)
+    (workdir / "program.py").write_text("result = 1\n", encoding="utf-8")
+    llm_dir = cad_workdir / "state" / "llm_logs" / run_id
+    llm_dir.mkdir(parents=True)
+    (llm_dir / "generator_x.json").write_text("{}", encoding="utf-8")
+    paths = _seed_history(state_dir, run_id, workdir, llm_dir)
+    playbook_before = paths["playbook"].read_text(encoding="utf-8")
+
+    result = pipeline.delete_run(run_id, state_dir)
+
+    assert result["deleted"] is True
+    assert result["remaining"] == 0
+    assert not workdir.exists()
+    assert not (paths["runs"] / f"app-{run_id}").exists()
+    assert not llm_dir.exists()
+    assert paths["index"].read_text(encoding="utf-8").strip() == ""
+    # the experience gained from the run is kept
+    assert paths["playbook"].read_text(encoding="utf-8") == playbook_before
+
+
+def test_delete_run_never_deletes_outside_state(cad_workdir):
+    state_dir = cad_workdir / "state"
+    outside = cad_workdir / "outside" / "keep.txt"
+    outside.parent.mkdir(parents=True)
+    outside.write_text("do not delete", encoding="utf-8")
+    run_id = "20260101-000000-outside"
+    paths = _seed_history(state_dir, run_id, outside.parent, cad_workdir / "outside_logs")
+
+    pipeline.delete_run(run_id, state_dir)
+
+    assert outside.exists()
+    assert paths["index"].read_text(encoding="utf-8").strip() == ""
+
+
+def test_delete_unknown_run_raises(cad_workdir):
+    import pytest
+
+    state_dir = cad_workdir / "state"
+    pipeline.ensure_state(state_dir)
+    with pytest.raises(KeyError):
+        pipeline.delete_run("no-such-run", state_dir)
