@@ -114,6 +114,8 @@ const STATUS_LABELS = {
   runtime_error: '程序运行出错',
   step_export_failure: 'STEP 导出失败',
   step_roundtrip_mismatch: 'STEP 重新导入后一致性检查未通过',
+  kernel_operation_failed: '几何内核操作失败（sweep/fillet 等）',
+  null_shape: '未产出实体（null_shape）',
   timeout: '执行超时',
   inner_error: '执行器内部错误',
 };

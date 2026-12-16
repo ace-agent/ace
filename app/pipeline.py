@@ -436,10 +436,19 @@ def generate_and_adapt(
             "程序执行成功、几何约束通过，但导出的 STEP 重新导入后未通过一致性检查"
             "（BRep 有效性或往返误差）。详见“几何检查”页。"
         )
+    elif status == "kernel_operation_failed":
+        hint = (
+            "几何内核操作失败（例如 sweep / fillet / union 无法完成，通常是路径点顺序、"
+            "切线不连续或参数不合理）。详见“几何检查”页的异常信息。"
+        )
+    elif status == "null_shape":
+        hint = "程序没有产出任何几何实体。"
     elif status == "step_export_failure":
         hint = "几何构建成功但 STEP 导出失败。"
     elif status in ("syntax_error", "forbidden_api", "runtime_error"):
         hint = "程序在沙箱中执行失败，详见“几何检查”页的异常信息。"
+    elif status != "success":
+        hint = "程序执行未成功，详见“几何检查”页的状态与异常信息。"
     elif status == "success" and not is_correct:
         hint = "程序运行成功，但几何检查未通过（约束不满足），详见“几何检查”页。"
 
