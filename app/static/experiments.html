@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ACE4CAD · 实验案例</title>
+  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/experiments.css?v=1" />
+  <script type="importmap">
+    {"imports": {"three": "/static/vendor/three.module.js"}}
+  </script>
+</head>
+<body>
+  <div class="app exp-app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="logo" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="36" height="36">
+            <defs>
+              <linearGradient id="lg" x1="0" y1="0" x2="1" y2="1">
+                <stop offset="0%" stop-color="#7dd3fc"/>
+                <stop offset="100%" stop-color="#a78bfa"/>
+              </linearGradient>
+            </defs>
+            <path d="M24 4 42 14v20L24 44 6 34V14Z" fill="none" stroke="url(#lg)" stroke-width="3" stroke-linejoin="round"/>
+            <path d="M24 4v20l18 10M24 24 6 34M24 24 6 14M24 24l18-10" fill="none" stroke="url(#lg)" stroke-width="1.6" opacity=".7"/>
+          </svg>
+        </div>
+        <div>
+          <h1>ACE4CAD · 实验案例</h1>
+          <p class="sub">适应 / 测试案例：Ground Truth 对比 · 失败原因 · 经验总结</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <a class="ghost" href="/">← 返回生成界面</a>
+      </div>
+    </header>
+
+    <main class="exp-layout">
+      <aside class="sidebar">
+        <section class="card">
+          <div class="card-head">
+            <h2>选择实验</h2>
+            <span class="hint">只读 · 来自 results/</span>
+          </div>
+          <div class="exp-block">
+            <select id="runSelect"></select>
+            <div class="exp-run-meta" id="runMeta"></div>
+          </div>
+        </section>
+
+        <section class="card exp-list-card">
+          <div class="card-head">
+            <h2>案例列表</h2>
+            <span class="hint" id="caseCount"></span>
+          </div>
+          <div class="exp-filters">
+            <input id="caseSearch" type="search" placeholder="搜索任务 / 指令…" />
+            <select id="caseFilter">
+              <option value="all">全部</option>
+              <option value="pass">通过</option>
+              <option value="fail">未通过</option>
+            </select>
+          </div>
+          <div class="case-list" id="caseList"></div>
+        </section>
+      </aside>
+
+      <section class="workspace exp-workspace">
+        <div class="card case-head-card" id="caseHeader">
+          <div class="empty">在左侧选择一个实验和一条案例。</div>
+        </div>
+
+        <div class="card compare-card" id="compareCard" hidden>
+          <div class="card-head">
+            <h2>执行结果 vs Ground Truth</h2>
+            <div class="viewer-tools">
+              <button class="ghost small" id="btnFitBoth" title="两边自适应视图">自适应</button>
+              <button class="ghost small" id="btnResetBoth" title="重置视角">重置</button>
+            </div>
+          </div>
+
+          <div class="attempt-tabs" id="execTabs"></div>
+
+          <div class="compare-grid">
+            <div class="compare-col">
+              <div class="col-head">
+                <span class="col-title">模型执行结果</span>
+                <span class="badge" id="modelBadge">—</span>
+              </div>
+              <div class="mini-viewer-wrap">
+                <canvas id="modelViewer"></canvas>
+                <div class="viewer-empty" id="modelEmpty">
+                  <p>没有可预览的模型</p>
+                </div>
+              </div>
+              <div class="col-actions">
+                <a class="ghost small" id="modelStep" href="#" target="_blank" hidden>下载 STEP</a>
+                <a class="ghost small" id="modelCodeDl" href="#" download="model.py" hidden>下载 .py</a>
+              </div>
+              <pre class="code small"><code id="modelCode">—</code></pre>
+            </div>
+
+            <div class="compare-col">
+              <div class="col-head">
+                <span class="col-title">Ground Truth（参考几何）</span>
+                <span class="badge" id="gtBadge">—</span>
+              </div>
+              <div class="mini-viewer-wrap">
+                <canvas id="gtViewer"></canvas>
+                <div class="viewer-empty" id="gtEmpty">
+                  <p>Ground Truth 不可用</p>
+                </div>
+              </div>
+              <div class="col-actions">
+                <a class="ghost small" id="gtStep" href="#" target="_blank" hidden>下载 STEP</a>
+                <a class="ghost small" id="gtCodeDl" href="#" download="gt.py" hidden>下载 .py</a>
+              </div>
+              <pre class="code small"><code id="gtCode">—</code></pre>
+            </div>
+          </div>
+        </div>
+
+        <div class="card detail-card" id="detailCard" hidden>
+          <div class="tabs" id="expTabs">
+            <button class="tab active" data-tab="checks">几何检查 / 失败原因</button>
+            <button class="tab" data-tab="lessons">经验总结</button>
+            <button class="tab" data-tab="gt">Ground Truth 约束</button>
+          </div>
+          <div class="tab-body" data-panel="checks">
+            <div id="checksPanel" class="checks-empty">选择案例后显示。</div>
+          </div>
+          <div class="tab-body" data-panel="lessons" hidden>
+            <div id="lessonsPanel" class="checks-empty">选择案例后显示。</div>
+          </div>
+          <div class="tab-body" data-panel="gt" hidden>
+            <div id="gtPanel" class="checks-empty">选择案例后显示。</div>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/static/experiments.js?v=1"></script>
+</body>
+</html>

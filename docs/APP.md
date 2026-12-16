@@ -27,7 +27,7 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
 - 左侧：输入框、示例提示、在线更新开关、模型档位（8k / 32k）、**尝试上限（1–5 次，默认 3）**、生成按钮、进度与结果徽标、历史记录
 - 右侧：3D 预览（three.js，鼠标左键旋转 / 右键平移 / 滚轮缩放；含线框、自适应视图、重置视角），
   下方三个标签页：CadQuery 代码、几何检查、Playbook 更新
-- 顶部：当前 Playbook 条目数
+- 顶部：**「实验案例」按钮**（打开 `/experiments`，见下节）、Playbook 条目数、刷新
 
 ## 处理链路（一次请求 = 一个 ACE step）
 
@@ -168,6 +168,38 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
     --task-id gen-hard_housing-0002 `
     --tasks data\curated\hard_test30.jsonl
 ```
+
+## 实验案例页面（`/experiments`）
+
+点击顶部「实验案例」按钮（或直接打开 `http://127.0.0.1:8000/experiments`），进入只读的实验案例浏览器：
+
+- **左侧**：实验运行选择（`results/` 下所有 `experiment/group/rK/(adapt|eval)`，带案例数与通过数）、
+  搜索与「全部/通过/未通过」过滤的案例列表；
+- **右侧**：
+  - 任务的自然语言描述、任务 id / 族 / 生成次数；
+  - **模型执行结果 vs Ground Truth**：两个 3D 视图并排（均可旋转/缩放/平移），
+    下方分别显示模型生成的 CadQuery 程序与 Ground Truth 参考程序（均可下载）；
+  - 适应案例有多次生成（初始 / 反思后重生成 / 整理后生成），顶部「尝试」标签可切换查看每次的
+    程序、模型与检查结果；
+  - 「几何检查 / 失败原因」：通过/未通过提示、status / failure_type / 异常、逐项检查
+    （expected(GT) vs actual）、几何摘要；
+  - 「经验总结」：
+    - **适应（adapt）**：从 `detailed_llm_logs` 读取该案例的 Reflector 输出
+      （reasoning / observations / lessons / hypotheses）与 Curator 输出（ADD/UPDATE/DELETE 操作）；
+    - **测试（eval_only）**：测试阶段不做反思，显示本次生成**引用的 Playbook 条目**及其内容
+      （按 `run_config.json` 的 `initial_playbook_path` 解析；`clean_main`/`clean_ablations` 的
+      路径会回退到 `experiment_clean20` 下的适应产物）；
+  - 「Ground Truth 约束」：任务定义中的 GT 约束 JSON。
+
+**Ground Truth 参考几何如何得到**：测试/适应任务都有 `metadata.family` 与 `metadata.generator_params`，
+后端用 `scripts/generate_tasks.py` 的模板重建参考程序，在沙箱执行一次得到 GT 的 STEP 与网格
+（首次需要几秒，之后缓存）。没有这两个字段的任务（例如早期 seed 或外部导入数据）只显示 GT 约束。
+
+**只读保证**：页面只读取 `results/` 与任务数据文件；网格与 GT 缓存写到 `app/state/cache/`
+（`exp/`、`gt/`），不会修改任何实验结果。
+
+API：`GET /api/experiments`、`/api/experiments/cases?run=…`、`/api/experiments/case?run=…&task_id=…`、
+`/api/experiments/file?run=…&task_id=…&exec=N&name=…`、`/api/experiments/gt?task_id=…&name=…`。
 
 ## 种子 Playbook
 

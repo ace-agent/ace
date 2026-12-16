@@ -36,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from app import experiments  # noqa: E402
 from app import pipeline  # noqa: E402
 
 # ACE prints emoji; on a GBK console that raises UnicodeEncodeError and would
@@ -213,6 +214,90 @@ async def api_run_file(request: web.Request) -> web.Response:
     return web.FileResponse(target)
 
 
+EXPERIMENT_FILES = {"program.py", "model.step", "geometry_report.json", "execution.json"}
+GT_FILES = {"program.py", "model.step", "model.stl"}
+
+
+async def experiments_page(request: web.Request) -> web.FileResponse:
+    return web.FileResponse(STATIC_DIR / "experiments.html")
+
+
+async def api_experiments(request: web.Request) -> web.Response:
+    runs = await asyncio.to_thread(experiments.discover_runs)
+    return web.json_response({"runs": runs})
+
+
+async def api_experiment_cases(request: web.Request) -> web.Response:
+    run_id = request.query.get("run") or ""
+    if not run_id:
+        return web.json_response({"error": "run is required"}, status=400)
+    try:
+        payload = await asyncio.to_thread(experiments.list_cases, run_id)
+    except KeyError:
+        return web.json_response({"error": "run not found"}, status=404)
+    return web.json_response(payload)
+
+
+async def api_experiment_case(request: web.Request) -> web.Response:
+    run_id = request.query.get("run") or ""
+    task_id = request.query.get("task_id") or ""
+    if not (run_id and task_id):
+        return web.json_response({"error": "run and task_id are required"}, status=400)
+    state_dir = Path(request.app["state_dir"])
+    try:
+        payload = await asyncio.to_thread(experiments.case_detail, run_id, task_id, state_dir)
+    except KeyError:
+        return web.json_response({"error": "case not found"}, status=404)
+    except Exception as exc:  # noqa: BLE001
+        return web.json_response({"error": f"{type(exc).__name__}: {exc}"}, status=500)
+    return web.json_response(payload)
+
+
+async def api_experiment_file(request: web.Request) -> web.Response:
+    run_id = request.query.get("run") or ""
+    task_id = request.query.get("task_id") or ""
+    name = request.query.get("name") or ""
+    try:
+        index = int(request.query.get("exec", "-1"))
+    except ValueError:
+        index = -1
+    if not (run_id and task_id) or name not in (EXPERIMENT_FILES | {"model.stl"}):
+        return web.json_response({"error": "bad request"}, status=400)
+    state_dir = Path(request.app["state_dir"])
+    try:
+        if name == "model.stl":
+            target = await asyncio.to_thread(experiments.model_stl_path, run_id, task_id, index, state_dir)
+        else:
+            record = experiments.execution_record(run_id, index)
+            workdir = Path(record.get("workdir") or "").resolve()
+            target = (workdir / name).resolve()
+            if workdir not in target.parents or not target.exists():
+                target = None
+    except KeyError:
+        target = None
+    if target is None or not target.exists():
+        return web.json_response({"error": f"{name} not found"}, status=404)
+    return web.FileResponse(target)
+
+
+async def api_experiment_gt(request: web.Request) -> web.Response:
+    task_id = request.query.get("task_id") or ""
+    name = request.query.get("name") or ""
+    if not task_id or name not in GT_FILES:
+        return web.json_response({"error": "bad request"}, status=400)
+    state_dir = Path(request.app["state_dir"])
+    task = experiments.task_registry().get(task_id)
+    if task is None:
+        return web.json_response({"error": "unknown task"}, status=404)
+    info = await asyncio.to_thread(experiments.ensure_gt, task, state_dir)
+    if not info.get("available"):
+        return web.json_response({"error": info.get("reason") or "GT unavailable"}, status=404)
+    target = experiments.gt_file_path(task_id, name, state_dir)
+    if target is None:
+        return web.json_response({"error": f"{name} not found"}, status=404)
+    return web.FileResponse(target)
+
+
 async def api_health(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "time": time.time()})
 
@@ -226,6 +311,12 @@ def create_app(state_dir: Path) -> web.Application:
         [
             web.get("/", index),
             web.get("/api/health", api_health),
+            web.get("/experiments", experiments_page),
+            web.get("/api/experiments", api_experiments),
+            web.get("/api/experiments/cases", api_experiment_cases),
+            web.get("/api/experiments/case", api_experiment_case),
+            web.get("/api/experiments/file", api_experiment_file),
+            web.get("/api/experiments/gt", api_experiment_gt),
             web.post("/api/generate", api_generate),
             web.get("/api/jobs/{job_id}", api_job),
             web.get("/api/playbook", api_playbook),

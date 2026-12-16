@@ -1168,6 +1168,26 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9h — 前端「实验案例」页面（2026-12-16）
+
+- 新增 `/experiments` 页面（`app/static/experiments.html / experiments.css / experiments.js`）及后端
+  `app/experiments.py`；默认界面顶栏新增「实验案例」按钮；
+- 后端接口：`GET /api/experiments`（运行列表）、`/api/experiments/cases?run=…`、`/api/experiments/case?run=…&task_id=…`、
+  `/api/experiments/file?run=…&task_id=…&exec=N&name=…`、`/api/experiments/gt?task_id=…&name=…`；
+- 每个案例展示：任务自然语言描述、GT 约束、**模型程序/网格 vs GT 参考程序/网格**（GT 由
+  `metadata.family + generator_params` 通过 `scripts/generate_tasks.py` 重建并缓存到 `app/state/cache/gt/`）、
+  每次生成的检查（expected vs actual）、失败原因（status / failure_type / 异常 / failed_checks）；
+- 适应案例带多次生成（初始/反思后/整理后）切换；经验总结从 `detailed_llm_logs` 解析 Reflector 的
+  observations/lessons 与 Curator 的 operations；eval_only 案例显示本次生成引用的 Playbook 条目
+  （按 `run_config.initial_playbook_path` 解析，`clean_main/clean_ablations` 回退到 `experiment_clean20`）；
+- 只读：不写 `results/`；模型 STL 缓存 `app/state/cache/exp/`，GT 缓存 `app/state/cache/gt/`；
+- 修正：任务 id 在日志中的匹配（日志为 JSON 字符串，引号被转义）、缺少 model.step 时不返回 STL URL；
+- 测试：`tests/cad/test_experiments_page.py` 4 个用例；`pytest tests/cad` → 274 passed；
+  临时服务验证全部接口与页面资源返回 200、GT/模型 STL 均可取；`node --check` 通过；
+- 文档：README、docs/APP.md 同步。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
