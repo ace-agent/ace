@@ -250,6 +250,8 @@ def generate_and_adapt(
 
     paths = ensure_state(state_dir)
     run_id = datetime.now().strftime("%Y%m%d-%H%M%S") + "-" + uuid.uuid4().hex[:6]
+    llm_dir = paths["dir"] / "llm_logs" / run_id
+    llm_dir.mkdir(parents=True, exist_ok=True)
     started = time.time()
 
     settings = load_profile(profile)
@@ -309,7 +311,7 @@ def generate_and_adapt(
         reflection="(empty)",
         use_json_mode=False,
         call_id=f"{run_id}_gen",
-        log_dir=None,
+        log_dir=str(llm_dir),
     )
     parsed = parse_generation(response)
     program = parsed["program"]
@@ -365,7 +367,7 @@ def generate_and_adapt(
             use_ground_truth=False,
             use_json_mode=False,
             call_id=f"{run_id}_reflect",
-            log_dir=None,
+            log_dir=str(llm_dir),
         )
         if bullet_tags:
             playbook_text = playbook_utils.update_bullet_counts(playbook_text, bullet_tags)
@@ -391,7 +393,7 @@ def generate_and_adapt(
             use_ground_truth=False,
             use_json_mode=False,
             call_id=f"{run_id}_curate",
-            log_dir=None,
+            log_dir=str(llm_dir),
             next_global_id=_next_global_id(playbook_text),
         )
         playbook_text = new_playbook
@@ -431,6 +433,7 @@ def generate_and_adapt(
         "reasoning": parsed.get("reasoning", ""),
         "plan": parsed.get("plan", []),
         "workdir": str(workdir),
+        "llm_log_dir": str(llm_dir),
         "step_available": bool(step_path and step_path.exists()),
         "stl_url": f"/api/runs/{run_id}/model.stl" if stl_path else None,
         "step_url": f"/api/runs/{run_id}/model.step" if step_path and step_path.exists() else None,

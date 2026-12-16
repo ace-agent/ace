@@ -245,7 +245,9 @@ python -m app.server --port 8000
   用户使用**不会改变**任何已跑实验的结果。若要用应用学到的新经验做实验，需要显式把
   `app/state/playbook.txt` 作为 `--initial_playbook_path` 传入。
 
-更细的说明见 [docs/APP.md](docs/APP.md)。
+**产物与记录**：应用状态全部在 `app/state/`——`runs_index.jsonl`（每次成功请求的输入、程序、检查结果、Playbook 操作等）、
+`runs/`（程序/STEP/STL/几何报告）、`llm_logs/<run_id>/`（原始 prompt/response）、`errors.jsonl`（失败请求）；
+每一条历史记录都能在界面的「历史记录」里回看。更细的说明见 [docs/APP.md](docs/APP.md)。
 
 ---
 
@@ -314,6 +316,14 @@ python scripts/demo_closed_loop.py --out results/demo --limit-train 2 --limit-te
 外部 Text-to-CadQuery 数据为 **CC BY-NC-SA 4.0**（仅非商业），需自行下载并遵守原许可；
 导入脚本：`scripts/import_external_tasks.py`（详见 [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md)）。
 派生数据（`data/external/`、`data/curated/`）默认被 `.gitignore` 忽略，不随仓库分发。
+
+**查看某个案例与 ground truth 的对比**（实验产物）：
+
+```bash
+python scripts/show_task_result.py --summary results/clean_main/B4/r1/eval/cad_execution_summary.json
+python scripts/show_task_result.py --summary results/clean_main/B4/r1/eval/cad_execution_summary.json \
+  --task-id gen-hard_housing-0002 --tasks data/curated/hard_test30.jsonl
+```
 
 完整流程见 [docs/PROGRESS.md](docs/PROGRESS.md) 与 [docs/PHASE7_PLAN.md](docs/PHASE7_PLAN.md)。
 

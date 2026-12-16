@@ -1078,6 +1078,16 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9b — 产物/记录可追溯性（2026-12-16）
+
+- Web 应用：为每次请求保存**原始 LLM 调用日志**（`app/state/llm_logs/<run_id>/*.json`，含 prompt/response/token），
+  失败请求写入 `app/state/errors.jsonl`；完整输入/输出记录见 `app/state/runs_index.jsonl` 与 `app/state/runs/`；
+- 新增 `scripts/show_task_result.py`：列出某次实验/评测的逐任务通过情况，或查看单个案例的
+  「输入指令 → 模型程序 → GT 约束 → 逐项 expected vs actual」对比；
+- 文档：`docs/APP.md` 增加「产物与运行记录」「查看实验案例与 ground truth 对比」两节；README 指向同处。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。

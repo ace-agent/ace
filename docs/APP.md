@@ -78,6 +78,81 @@ app/state/playbook.txt（下一次生成就会用到）
 - 若之后想用应用里学到的新经验做实验，需要**显式**把 `app/state/playbook.txt` 作为
   `--initial_playbook_path` 传入，这是可审计的选择，不会自动发生。
 
+## 产物与运行记录（应用）
+
+所有状态都在 `app/state/`（被 .gitignore 忽略）：
+
+```
+app/state/
+├── playbook.txt              # 当前应用 Playbook（下次生成使用）
+├── playbook_meta.jsonl       # sidecar 元数据（applicability/evidence/status）
+├── playbook_audit.jsonl      # 整理审计
+├── runs_index.jsonl          # 每次（成功完成的）请求的完整记录（见下）
+├── errors.jsonl              # 失败请求的记录（输入、错误信息、时间）
+├── llm_logs/<run_id>/*.json  # 每次 LLM 调用的 prompt / response / token（Generator/Reflector/Curator）
+└── runs/
+    └── app-<run_id>/<hash>/  # 该次请求的几何工作目录
+        ├── program.py        # 模型生成的 CadQuery 程序
+        ├── model.step        # 导出的 STEP
+        ├── model.stl         # 3D 预览网格
+        ├── execution.json    # 执行状态、异常、往返检查
+        ├── geometry_report.json  # 几何检查（含 expected(GT) vs actual）
+        ├── task.json         # 该次任务定义（约束）
+        └── runner_result.json
+```
+
+`runs_index.jsonl` 每行一条 JSON（由 `pipeline.generate_and_adapt` 追加），字段包括：
+
+| 字段 | 内容 |
+|---|---|
+| `run_id` / `created_at` | 标识与时间 |
+| `instruction` | 用户输入 |
+| `program` / `reasoning` / `plan` | Generator 的输出 |
+| `status` / `failure_type` / `is_correct` | 执行与检查结果 |
+| `geometry` | 包围盒、体积、面积、面数/边数/圆柱数、实体数、有效性、往返检查 |
+| `checks` | 每个约束检查项的 `passed / expected / actual` |
+| `playbook` | 本次 Reflector/Curator 产生的操作、条目数、非参数化率、反思文本 |
+| `prompt_tokens` / `completion_tokens` / `duration_s` | 成本与耗时 |
+| `workdir` / `llm_log_dir` / `stl_url` / `step_url` / `code_url` | 产物位置 |
+
+也就是说：**每次请求的输入与输出都被保存**（成功：`runs_index.jsonl` + `runs/` + `llm_logs/`；
+失败：`errors.jsonl`）。历史记录界面读取的正是 `/api/history`（来自 `runs_index.jsonl`）。
+
+## 查看实验案例与 ground truth 对比
+
+实验产物在 `results/`（不在应用内）。每个测试/适应案例的目录：
+
+```
+results/<experiment>/<group>/r<k>/(eval|adapt)/
+├── cad_execution_summary.json        # 每个任务的 status / constraints_passed / failed_checks / workdir
+├── cad_runs/<task_id>/<hash>/
+│   ├── program.py                    # 模型输出
+│   ├── model.step
+│   ├── geometry_report.json          # 检查项：name, passed, expected(GT), actual
+│   ├── execution.json
+│   └── task.json                     # 任务约束（GT）
+└── ace_run_<timestamp>/
+    ├── detailed_llm_logs/*.json      # 每一步 LLM 调用的 prompt / response
+    ├── final_playbook.txt            # 适应结束的 Playbook
+    ├── test_test_results.json        # 测试结果
+    └── run_config.json               # 组与开关配置（审计）
+```
+
+一个方便的查看命令：
+
+```powershell
+$py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
+
+# 列出某次评测所有任务与通过/失败
+& $py scripts\show_task_result.py --summary results\clean_main\B4\r1\eval\cad_execution_summary.json
+
+# 查看单个任务的完整对比：输入指令、模型程序、GT 约束、逐项 expected vs actual
+& $py scripts\show_task_result.py `
+    --summary results\clean_main\B4\r1\eval\cad_execution_summary.json `
+    --task-id gen-hard_housing-0002 `
+    --tasks data\curated\hard_test30.jsonl
+```
+
 ## 种子 Playbook
 
 - 首次启动：`ensure_state()` 依次尝试

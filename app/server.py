@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+from datetime import datetime, timezone
 import sys
 import time
 import uuid
@@ -120,6 +121,20 @@ async def api_generate(request: web.Request) -> web.Response:
         except Exception as exc:  # noqa: BLE001 - surface the error to the UI
             job["state"] = "error"
             job["error"] = f"{type(exc).__name__}: {exc}"
+            try:
+                error_log = state_dir / "errors.jsonl"
+                error_log.parent.mkdir(parents=True, exist_ok=True)
+                with error_log.open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps({
+                        "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                        "job_id": job["id"],
+                        "instruction": instruction,
+                        "adapt": adapt,
+                        "profile": profile,
+                        "error": job["error"],
+                    }, ensure_ascii=False) + "\n")
+            except OSError:
+                pass
 
     asyncio.create_task(runner())
     return web.json_response({"job_id": job["id"]})
