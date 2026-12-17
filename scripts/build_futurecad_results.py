@@ -26,6 +26,8 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 OUT_ROOT = REPO_ROOT / "results" / "futurecad_b4"
 MANIFEST = REPO_ROOT / "data" / "curated" / "futurecad_split_manifest.json"
 OUT_DOC = REPO_ROOT / "docs" / "RESULTS_FUTURECAD.md"
+OUT32 = REPO_ROOT / "results" / "futurecad_b4_32k" / "B4" / "r1" / "eval"
+METRICS32 = OUT32.parent / "metrics.json"
 REPEATS = (1, 2)
 
 
@@ -81,6 +83,19 @@ def main() -> int:
             "completion_tokens": completion_tokens,
             "empty_generator_responses": empty,
         }
+
+    m32 = eval32 = None
+    eempty32 = None
+    by_task32: Dict[str, Any] = {}
+    if METRICS32.exists() and (OUT32 / "cad_execution_summary.json").exists():
+        m32 = read_json(METRICS32)
+        eval32 = read_json(OUT32 / "cad_execution_summary.json")
+        by_task32 = {e["task_id"]: e for e in eval32["executions"]}
+        run32 = next(OUT32.glob("ace_run_*"))
+        eempty32 = sum(
+            1 for path in (run32 / "detailed_llm_logs").glob("generator_*.json")
+            if read_json(path).get("response_length") == 0
+        )
 
     lines: List[str] = []
     add = lines.append
@@ -140,14 +155,35 @@ def main() -> int:
         f"{statistics.mean(rates['program_execution_success_rate']):.3f} ± {std(rates['program_execution_success_rate']):.3f} | "
         f"{statistics.mean(rates['valid_shape_rate']):.3f} ± {std(rates['valid_shape_rate']):.3f} | | | |")
     add("")
+    if m32 is not None:
+        add("### Budget comparison — same r1 final Playbook, same 20 test tasks")
+        add("")
+        add("| budget | repeat | constraint satisfaction | execution success | valid shape | LLM calls | prompt tok | completion tok |")
+        add("|---|---|---|---|---|---|---|---|")
+        for repeat in REPEATS:
+            m = metrics[repeat]
+            add(f"| 16k | r{repeat} | {pct(m['constraint_satisfaction_rate'])} | {pct(m['program_execution_success_rate'])} | "
+                f"{pct(m['valid_shape_rate'])} | {m.get('llm_calls')} | {m.get('prompt_tokens')} | {m.get('completion_tokens')} |")
+        add(f"| **32k** | **r1** | **{pct(m32['constraint_satisfaction_rate'])}** | **{pct(m32['program_execution_success_rate'])}** | "
+            f"**{pct(m32['valid_shape_rate'])}** | **{m32.get('llm_calls')}** | **{m32.get('prompt_tokens')}** | **{m32.get('completion_tokens')}** |")
+        add("")
+        add("The 32k row is a **post-hoc diagnostic eval_only** run: same r1 final Playbook (77 entries), same 20 test tasks,")
+        add("same flags, only `max_tokens` changed from 16384 to 32768; it did not adapt and does not replace the pre-registered 16k results.")
+        add("")
     add("### Per-stratum outcomes (passed / test tasks)")
     add("")
-    add("| stratum | test n | r1 | r2 |")
-    add("|---|---|---|---|")
+    add("| stratum | test n | r1 (16k) | r2 (16k) |" + (" r1 (32k) |" if m32 is not None else ""))
+    add("|---|---|---|---|" + ("---|" if m32 is not None else ""))
     for stratum in strata_order:
         row = [f"| {stratum} | {sum(1 for t, v in assignments.items() if v['split']=='test' and v['stratum']==stratum)}"]
         for repeat in REPEATS:
             ex = eval_summaries[repeat]["executions"]
+            n_total = sum(1 for e in ex if assignments.get(e["task_id"], {}).get("stratum") == stratum)
+            n_ok = sum(1 for e in ex if assignments.get(e["task_id"], {}).get("stratum") == stratum
+                       and e.get("status") == "success" and e.get("constraints_passed") is True)
+            row.append(f"{n_ok}/{n_total}")
+        if m32 is not None:
+            ex = eval32["executions"]
             n_total = sum(1 for e in ex if assignments.get(e["task_id"], {}).get("stratum") == stratum)
             n_ok = sum(1 for e in ex if assignments.get(e["task_id"], {}).get("stratum") == stratum
                        and e.get("status") == "success" and e.get("constraints_passed") is True)
@@ -174,11 +210,17 @@ def main() -> int:
         extra = n_syn - eempty[repeat]
         if extra:
             add(f"- r{repeat}: {n_syn} syntax_error = {eempty[repeat]} empty responses + {extra} non-empty malformed response(s).")
+    if m32 is not None:
+        st32 = eval32.get("stats", {})
+        add("")
+        add(f"- **32k r1**: by_status {json.dumps(st32.get('by_status', {}), ensure_ascii=False)}; "
+            f"by_failure_type {json.dumps(st32.get('by_failure_type', {}), ensure_ascii=False)}; "
+            f"empty generator responses {eempty32}/20.")
     add("")
     add("### Per-task outcomes (P = passed, . = not passed)")
     add("")
-    add("| task | stratum | r1 | r2 |")
-    add("|---|---|---|---|")
+    add("| task | stratum | r1 (16k) | r2 (16k) |" + (" r1 (32k) |" if m32 is not None else ""))
+    add("|---|---|---|---|" + ("---|" if m32 is not None else ""))
     by_task = {repeat: {e["task_id"]: e for e in eval_summaries[repeat]["executions"]} for repeat in REPEATS}
     for task_id in sorted(t for t, v in assignments.items() if v["split"] == "test"):
         cells = []
@@ -186,7 +228,11 @@ def main() -> int:
             e = by_task[repeat].get(task_id, {})
             ok = e.get("status") == "success" and e.get("constraints_passed") is True
             cells.append("P" if ok else ".")
-        add(f"| {task_id} | {assignments[task_id]['stratum']} | {cells[0]} | {cells[1]} |")
+        if m32 is not None:
+            e32 = by_task32.get(task_id, {})
+            ok32 = e32.get("status") == "success" and e32.get("constraints_passed") is True
+            cells.append("P" if ok32 else ".")
+        add(f"| {task_id} | {assignments[task_id]['stratum']} | " + " | ".join(cells) + " |")
     add("")
     add("## 4. Adaptation / playbook growth")
     add("")
@@ -212,8 +258,9 @@ def main() -> int:
     add("- **No control group on FutureCAD**: numbers describe warm-start B4 only; they cannot be compared to the old")
     add("  clean20 hard-task B0–B4 numbers (different tasks, adapt set, initial playbook and budget).")
     add("- **16k response budget**: at `max_tokens=16384` a large share of test generations returned an empty response")
-    add("  (reasoning exhausted the budget; the app default is 32k). The eval numbers therefore reflect this budget")
-    add("  limitation; a 32k-budget evaluation would answer a different question and was not run as part of this pre-registered plan.")
+    add("  (reasoning exhausted the budget; the app default is 32k). The pre-registered eval numbers therefore reflect this budget limitation.")
+    add("  A post-hoc **32k eval_only** with the same r1 final playbook and the same 20 tasks is reported in the budget-comparison table above;")
+    add("  it changes only the response budget, does not adapt, and does not replace the pre-registered 16k results.")
     add("- Task constraints were derived from the FutureCAD reference geometry (bbox/volume/area/holes/topology);")
     add("  the `area` tolerance is the strict 1e-5 used by the existing import pipeline. Two near-equal-diameter hole")
     add("  cases required merging overlapping hole groups in `cadkit.features.derive_hole_spec` so that all 50")

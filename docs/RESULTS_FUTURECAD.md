@@ -47,13 +47,24 @@
 | r2 | 0.250 | 0.350 | 0.350 | 20 | 317129 | 231741 |
 | mean ± std (sample) | 0.300 ± 0.071 | 0.350 ± 0.000 | 0.350 ± 0.000 | | | |
 
+### Budget comparison — same r1 final Playbook, same 20 test tasks
+
+| budget | repeat | constraint satisfaction | execution success | valid shape | LLM calls | prompt tok | completion tok |
+|---|---|---|---|---|---|---|---|
+| 16k | r1 | 0.350 | 0.350 | 0.350 | 20 | 317169 | 235332 |
+| 16k | r2 | 0.250 | 0.350 | 0.350 | 20 | 317129 | 231741 |
+| **32k** | **r1** | **0.350** | **0.400** | **0.400** | **20** | **317169** | **428767** |
+
+The 32k row is a **post-hoc diagnostic eval_only** run: same r1 final Playbook (77 entries), same 20 test tasks,
+same flags, only `max_tokens` changed from 16384 to 32768; it did not adapt and does not replace the pre-registered 16k results.
+
 ### Per-stratum outcomes (passed / test tasks)
 
-| stratum | test n | r1 | r2 |
-|---|---|---|---|
-| arc_heavy | 7 | 0/7 | 0/7 |
-| revolve_other | 2 | 0/2 | 0/2 |
-| prismatic | 11 | 7/11 | 5/11 |
+| stratum | test n | r1 (16k) | r2 (16k) | r1 (32k) |
+|---|---|---|---|---|
+| arc_heavy | 7 | 0/7 | 0/7 | 0/7 |
+| revolve_other | 2 | 0/2 | 0/2 | 0/2 |
+| prismatic | 11 | 7/11 | 5/11 | 7/11 |
 
 ### Failure types (eval)
 
@@ -66,30 +77,32 @@ The empty responses exhausted the 16k response-token cap during reasoning; the e
 resulting empty program as `syntax_error`.
 - r2: 13 syntax_error = 12 empty responses + 1 non-empty malformed response(s).
 
+- **32k r1**: by_status {"syntax_error": 12, "success": 8}; by_failure_type {"syntax_error": 12, "dimension_mismatch": 1}; empty generator responses 12/20.
+
 ### Per-task outcomes (P = passed, . = not passed)
 
-| task | stratum | r1 | r2 |
-|---|---|---|---|
-| fc-0000 | arc_heavy | . | . |
-| fc-0004 | arc_heavy | . | . |
-| fc-0009 | prismatic | P | . |
-| fc-0014 | arc_heavy | . | . |
-| fc-0015 | arc_heavy | . | . |
-| fc-0016 | prismatic | P | P |
-| fc-0017 | arc_heavy | . | . |
-| fc-0018 | prismatic | . | . |
-| fc-0021 | prismatic | . | . |
-| fc-0023 | prismatic | . | P |
-| fc-0024 | prismatic | P | P |
-| fc-0025 | arc_heavy | . | . |
-| fc-0027 | prismatic | P | P |
-| fc-0029 | revolve_other | . | . |
-| fc-0030 | prismatic | . | . |
-| fc-0031 | arc_heavy | . | . |
-| fc-0036 | prismatic | P | . |
-| fc-0037 | revolve_other | . | . |
-| fc-0039 | prismatic | P | P |
-| fc-0049 | prismatic | P | . |
+| task | stratum | r1 (16k) | r2 (16k) | r1 (32k) |
+|---|---|---|---|---|
+| fc-0000 | arc_heavy | . | . | . |
+| fc-0004 | arc_heavy | . | . | . |
+| fc-0009 | prismatic | P | . | P |
+| fc-0014 | arc_heavy | . | . | . |
+| fc-0015 | arc_heavy | . | . | . |
+| fc-0016 | prismatic | P | P | . |
+| fc-0017 | arc_heavy | . | . | . |
+| fc-0018 | prismatic | . | . | P |
+| fc-0021 | prismatic | . | . | . |
+| fc-0023 | prismatic | . | P | . |
+| fc-0024 | prismatic | P | P | P |
+| fc-0025 | arc_heavy | . | . | . |
+| fc-0027 | prismatic | P | P | P |
+| fc-0029 | revolve_other | . | . | . |
+| fc-0030 | prismatic | . | . | . |
+| fc-0031 | arc_heavy | . | . | . |
+| fc-0036 | prismatic | P | . | P |
+| fc-0037 | revolve_other | . | . | . |
+| fc-0039 | prismatic | P | P | P |
+| fc-0049 | prismatic | P | . | P |
 
 ## 4. Adaptation / playbook growth
 
@@ -108,8 +121,9 @@ resulting empty program as `syntax_error`.
 - **No control group on FutureCAD**: numbers describe warm-start B4 only; they cannot be compared to the old
   clean20 hard-task B0–B4 numbers (different tasks, adapt set, initial playbook and budget).
 - **16k response budget**: at `max_tokens=16384` a large share of test generations returned an empty response
-  (reasoning exhausted the budget; the app default is 32k). The eval numbers therefore reflect this budget
-  limitation; a 32k-budget evaluation would answer a different question and was not run as part of this pre-registered plan.
+  (reasoning exhausted the budget; the app default is 32k). The pre-registered eval numbers therefore reflect this budget limitation.
+  A post-hoc **32k eval_only** with the same r1 final playbook and the same 20 tasks is reported in the budget-comparison table above;
+  it changes only the response budget, does not adapt, and does not replace the pre-registered 16k results.
 - Task constraints were derived from the FutureCAD reference geometry (bbox/volume/area/holes/topology);
   the `area` tolerance is the strict 1e-5 used by the existing import pipeline. Two near-equal-diameter hole
   cases required merging overlapping hole groups in `cadkit.features.derive_hole_spec` so that all 50

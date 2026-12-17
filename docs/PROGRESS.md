@@ -1252,6 +1252,26 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9k — FutureCAD 32k 响应预算的 eval_only 诊断（2026-12-17 晚）
+
+- 应要求：用同一个 r1 final Playbook（77 条；sha256 `5D026B…EA74`，与 `app/seed/playbook.txt` 一致）只跑 20 条 FutureCAD 测试集，
+  `max_tokens=32768`，与 16k 结果并列展示；
+- 目录 `results/futurecad_b4_32k/B4/r1/eval`（**eval_only**，没有 adapt 目录）；`run_config` 的 `initial_playbook_path` 指向
+  `results/futurecad_b4/B4/r1/adapt/ace_run_20261217_194659_generated_offline/final_playbook.txt`；
+  20 次 generator 调用，prompt 317,169 tokens，completion 428,767 tokens；
+- 结果：constraint satisfaction **7/20 = 0.350**（与 16k r1 相同），execution success **8/20 = 0.400**（16k r1 0.350），
+  valid shape 0.400；by_status `syntax_error 12 + success 8`；by_failure_type `syntax_error 12 + dimension_mismatch 1`；
+  **仍有 12/20 空响应**（推理耗尽 32768 上限）；
+- 分层：arc_heavy 0/7、revolve_other 0/2、prismatic 7/11（与 16k r1 相同）；逐任务只有两处变化：
+  `fc-0018` fail→pass，`fc-0016` pass→dimension_mismatch；其余同 16k r1；
+- 结论：在同一个 r1 final Playbook 上把预算从 16k 提到 32k **没有提高约束满足率**，空响应仍 12/20；
+  该 32k 结果是 **post-hoc eval_only 诊断**，不是预注册实验、没有适应、不替代 16k 的两次重复结果；
+- 文档：`docs/RESULTS_FUTURECAD.md` 增加 budget comparison 表，per-stratum / per-task 列加入 32k；
+  `scripts/build_futurecad_results.py` 支持读取 32k 结果（路径 `results/futurecad_b4_32k/B4/r1/{eval,metrics.json}`）；
+- 实验案例页自动列出 `futurecad_b4_32k/B4/r1/eval`（GT 可用，fc-0009 仍通过）。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。
