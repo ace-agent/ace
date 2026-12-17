@@ -358,7 +358,7 @@ python -m pytest tests/cad -q
 | `app/state/` | ❌ | Web 应用状态（Playbook、运行历史） |
 | `app/seed/` | ✅ | 默认种子 Playbook 快照（19 条经验） |
 
-任务格式（JSONL）与判分字段见 [cadkit/task_schema.py](cadkit/task_schema.py) 和 [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md)。
+任务格式（JSONL）与判分字段见 [cadkit/task_schema.py](cadkit/task_schema.py) 和 [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md)；新数据的放置、模板与校验见 [docs/TASK_FORMAT.md](docs/TASK_FORMAT.md)。
 
 ---
 
@@ -375,6 +375,7 @@ python -m pytest tests/cad -q
 | [docs/APP.md](docs/APP.md) | Web 应用使用说明与架构 |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | 分阶段进度与关键发现（含踩过的坑） |
 | [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md) | 数据规模、质量门 G1–G4b、LLM 用法 |
+| [docs/TASK_FORMAT.md](docs/TASK_FORMAT.md) | 数据集位置、任务 JSONL 格式与模板、新数据放置与校验 |
 | [docs/PHASE7_PLAN.md](docs/PHASE7_PLAN.md) | Phase 7 实验计划与预算 |
 | [docs/README_ACE.md](docs/README_ACE.md) | 上游 ACE 原始 README（归档） |
 

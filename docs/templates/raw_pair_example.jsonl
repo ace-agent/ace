@@ -1,0 +1,1 @@
+{"input": "Create a 40 x 30 x 8 mm block centred at the origin.", "output": "import cadquery as cq\n\nresult = cq.Workplane(\"XY\").box(40.0, 30.0, 8.0)\n"}
