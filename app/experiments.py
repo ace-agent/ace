@@ -236,22 +236,35 @@ def _gt_dir(task_id: str, state_dir: Path) -> Path:
 
 
 def ensure_gt(task: Dict[str, Any], state_dir: Path) -> Dict[str, Any]:
-    """Rebuild the reference program + STEP + STL for a generated task."""
+    """Rebuild the reference program + STEP + STL for a task.
+
+    Two sources are supported: generated tasks (``metadata.family`` +
+    ``generator_params`` -> reference program via generate_tasks.py) and
+    imported reference tasks (private ``metadata._reference_program`` stored by
+    scripts/import_futurecad.py).  Everything is cached under
+    ``app/state/cache/gt/<task_id>/``.
+    """
     task_id = str(task.get("task_id") or "")
     metadata = task.get("metadata") or {}
     family = metadata.get("family")
     params = metadata.get("generator_params")
-    if not (task_id and family and isinstance(params, dict)):
+    reference_program = metadata.get("_reference_program")
+    program_source: Optional[str] = None
+    if isinstance(reference_program, str) and reference_program.strip():
+        program_source = reference_program
+    elif task_id and family and isinstance(params, dict):
+        try:
+            generator = _generator_module()
+            if family not in generator.FAMILIES:
+                return {"available": False, "reason": f"未知族 {family!r}，无法重建参考程序"}
+            program_source = generator.build_program(family, params)
+        except Exception as exc:  # noqa: BLE001
+            return {"available": False, "reason": f"无法加载 generate_tasks.py: {exc}"}
+    else:
         return {
             "available": False,
-            "reason": "该任务没有 family + generator_params，无法重建参考程序（GT 约束仍然可用）",
+            "reason": "该任务没有 family + generator_params，也没有保存 _reference_program，无法重建参考程序（GT 约束仍然可用）",
         }
-    try:
-        generator = _generator_module()
-        if family not in generator.FAMILIES:
-            return {"available": False, "reason": f"未知族 {family!r}，无法重建参考程序"}
-    except Exception as exc:  # noqa: BLE001
-        return {"available": False, "reason": f"无法加载 generate_tasks.py: {exc}"}
 
     directory = _gt_dir(task_id, state_dir)
     directory.mkdir(parents=True, exist_ok=True)
@@ -262,7 +275,7 @@ def ensure_gt(task: Dict[str, Any], state_dir: Path) -> Dict[str, Any]:
 
     if not (program_path.exists() and step_path.exists() and meta_path.exists()):
         try:
-            program = generator.build_program(family, params)
+            program = program_source
             from cadkit.executor import execute_program
             from cadkit.task_schema import CadTask
 

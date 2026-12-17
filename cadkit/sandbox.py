@@ -32,7 +32,7 @@ __all__ = [
 ]
 
 #: Modules the generated CadQuery programs may import.
-ALLOWED_IMPORT_ROOTS = frozenset({"cadquery", "math"})
+ALLOWED_IMPORT_ROOTS = frozenset({"cadquery", "math", "copy"})
 
 #: Builtins that would break the isolation assumptions.
 FORBIDDEN_CALLS = frozenset(

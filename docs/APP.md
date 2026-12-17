@@ -73,8 +73,8 @@ attempt = 1 .. max_attempts
 
 - **offline adaptation（实验阶段）**：用一批任务运行 `run_experiment.py` / `eval.cad.run`，
   Reflector + Curator 反复更新 Playbook；当前应用首次启动时使用的就是实验产出的已适应 Playbook
-  快照（`app/state/playbook.txt` 从最近一次 B4 适应结果复制；仓库里还提交了 `app/seed/` 快照，
-  2026-12-17 刷新为 clean20 B4 r1 的 final_playbook（35 条），保证新检出也能直接使用）。
+  快照（`app/state/playbook.txt` 在本地已替换为 `results/futurecad_b4/B4/r1/adapt/.../final_playbook.txt`；
+  仓库里还提交了同一份 `app/seed/` 快照，77 条，保证新检出也能直接使用）。
 - **online adaptation（使用阶段）**：每个用户请求都是一次「单样本 ACE 步骤」——生成、执行、
   反思、整理，并持久化到应用自己的 Playbook。
 
@@ -191,9 +191,10 @@ $py = "C:\ProgramData\anaconda3\envs\cad_agent\python.exe"
       路径会回退到 `experiment_clean20` 下的适应产物）；
   - 「Ground Truth 约束」：任务定义中的 GT 约束 JSON。
 
-**Ground Truth 参考几何如何得到**：测试/适应任务都有 `metadata.family` 与 `metadata.generator_params`，
-后端用 `scripts/generate_tasks.py` 的模板重建参考程序，在沙箱执行一次得到 GT 的 STEP 与网格
-（首次需要几秒，之后缓存）。没有这两个字段的任务（例如早期 seed 或外部导入数据）只显示 GT 约束。
+**Ground Truth 参考几何如何得到**：① 程序生成的测试/适应任务有 `metadata.family` 与 `metadata.generator_params`，
+后端用 `scripts/generate_tasks.py` 的模板重建参考程序；② 导入的参考任务（例如 FutureCAD-50）把参考 CadQuery
+程序保存在私有 `metadata._reference_program`，后端直接执行它。两种情况都在沙箱执行一次得到 GT 的 STEP 与
+网格（首次需要几秒，之后缓存）。两者都没有的任务（例如早期 seed 或没有保存参考程序的外部导入数据）只显示 GT 约束。
 
 **只读保证**：页面只读取 `results/` 与任务数据文件；网格与 GT 缓存写到 `app/state/cache/`
 （`exp/`、`gt/`），不会修改任何实验结果。
@@ -203,13 +204,14 @@ API：`GET /api/experiments`、`/api/experiments/cases?run=…`、`/api/experime
 
 ## 种子 Playbook
 
-- 首次启动：`ensure_state()` 依次尝试
-  `results/experiment_clean20/B4/.../final_playbook.txt`（本地存在结果时）→ 仓库内 `app/seed/playbook.txt`；
+- 首次启动：`ensure_state()` 从仓库内 `app/seed/playbook.txt` 初始化（**规范种子，优先**）；
+  只有该文件缺失时才回退到 `results/experiment_clean20/B4/.../final_playbook.txt`；
 - 提交的种子（`app/seed/playbook.txt` + `playbook_meta.jsonl` + `playbook_audit.jsonl`）是
-  **clean20 B4 r1 的 final_playbook 快照（35 条）**，2026-12-17 从旧的 v3 快照刷新而来；
+  **FutureCAD-50 warm-start B4 r1 的 final_playbook 快照（77 条）**（2026-12-17 用
+  `results/futurecad_b4/B4/r1/adapt/.../final_playbook.txt` 及其 meta/audit 替换；此前是 clean20 B4 r1 的 35 条）；
   GitHub 新 clone 没有 `results/`，因此开箱就用这份种子；
 - 种子只初始化一次；之后的在线更新持续累积在 `app/state/`（gitignored）；可用
-  `& $py -m app.server --reseed` 用最新 `results/experiment_clean20` 适应结果重新初始化。
+  `& $py -m app.server --reseed` 恢复 `app/seed` 这份规范种子。
 
 ## 文件
 

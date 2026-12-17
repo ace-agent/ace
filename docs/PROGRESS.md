@@ -1201,6 +1201,57 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 
 ---
 
+## Phase 9j — FutureCAD-50 warm-start B4 实验与应用默认 Playbook 更新（2026-12-17）
+
+### 数据
+
+- `data/FutureCAD/FutureCAD.jsonl`：用户从 FutureCAD（Li et al., 2026；CC BY 4.0）手工筛选的 50 条，已改写为标准 CadQuery；
+- `scripts/import_futurecad.py`：`__import__('copy').deepcopy(...)` → `import copy` + `copy.deepcopy(...)`（`cadkit/sandbox.py` 允许 `copy`），
+  追加 `result = model`；沙箱执行参考程序、从参考几何派生 constraints、并把参考程序存进私有 `metadata._reference_program`；
+  **50/50 kept**（48 单实体 + 2 双实体 `fc-0005`、`fc-0030`）；
+- 修复 `cadkit.features.derive_hole_spec` 近等直径孔分组：旧分组在 validator 的 `|d − d_group| ≤ 0.05` 匹配下重叠，
+  导致 `fc-0000`、`fc-0017` 参考几何自检失败；现在合并重叠组（混合通/盲时去掉 through），50/50 参考程序通过自身约束；
+- `scripts/make_futurecad_split.py`：seed 20261217，**25 train / 5 val / 20 test**；3 个 strata：
+  arc_heavy 17 (8/2/7)、revolve_other 6 (3/1/2)、prismatic 27 (14/2/11)；近重复组 `fc-0002/fc-0003`、
+  `fc-0007/fc-0008` 固定在 train；两个双实体 `fc-0005`→train、`fc-0030`→test；manifest `data/curated/futurecad_split_manifest.json`。
+
+### 实验
+
+- **Warm start**：初始 playbook = `app/seed/` 的 clean20 B4 r1 final_playbook（35 条）+ meta/audit，复制到 adapt 目录；
+  不使用 `app/state/` 的在线 39 条；
+- `scripts/run_experiment.py` 新增 `--initial-playbook`（复制 meta/audit + 给 adapt 传 `--initial_playbook_path`）；
+- **warm-start bug 修复**：ACE 固定 `next_global_id = 1`，从非空 playbook 继续时会复用旧 id（第一次 r1 跑到一半发现 10 个重复 id，已终止）；
+  `eval/cad/run.py` 新增 `next_global_id_after`，从初始 playbook 最大 id 继续编号；修复后重新跑 r1、r2（最终 77/79 条均无重复）；
+- 设置：B4 完整方法（evolved + evidence + constraints、reflection+curator），`max_tokens=16384`、`max_num_rounds=1`、
+  `curator_frequency=1`、`num_epochs=1`、`playbook_token_budget=80000`、temperature 0、deepseek-flash high；2 个独立重复；
+  目录 `results/futurecad_b4/B4/r{1,2}/(adapt|eval)`；旧 `results/` 未动；
+- 适应：r1 44 executions / 28 graded_correct → final playbook **77** 条（新增 42）；r2 45 / 24 → **79** 条（新增 44）；
+  adapt tokens（prompt/completion）r1 1,149,222 / 748,580，r2 1,165,367 / 789,142。
+
+### 测试结果（20 条测试任务，warm-start B4 only，无对照）
+
+| repeat | constraint satisfaction | execution success | valid shape |
+|---|---|---|---|
+| r1 | 7/20 = 0.350 | 0.350 | 0.350 |
+| r2 | 5/20 = 0.250 | 0.350 | 0.350 |
+
+- 分层：arc_heavy 0/7（两重复）、revolve_other 0/2（两重复）、prismatic r1 7/11、r2 5/11；
+- 两重复均有 13/20 `syntax_error`：r1 为 13 个空响应（推理用尽 16384 token 上限）；r2 为 12 个空响应 + 1 个非空但含字面 `\n` 的坏程序；
+  **16k 响应上限是该预算下的主要瓶颈**（Web 默认 32k 未用于本实验）；r2 另有 2 个约束失败（fc-0036 dimension_mismatch、fc-0049 unexpected_solid_count）；
+- 结果文档 `docs/RESULTS_FUTURECAD.md`（由 `scripts/build_futurecad_results.py` 从产物生成）；README、APP 文档同步。
+
+### 应用更新
+
+- `app/state/` 与 `app/seed/` 的 playbook.txt / meta / audit 均替换为 `results/futurecad_b4/B4/r1/adapt/.../final_playbook.txt`（77 条）；
+  旧 39 条在线版仅备份在 `.scratch/app_state_online_backup_20261217/`（未提交），按用户要求弃用；
+- `app/pipeline.find_seed_playbook()` 改为优先 `app/seed`（其次才是 results），否则本地 `--reseed` 会退回旧 clean20 B4；
+- 验证：临时 server `/api/playbook` entries_total=77；`/api/experiments` 列出 futurecad_b4 r1/r2 adapt+eval（共 41 个 run）；
+  fc-0009 案例 GT 可用（GT 与模型 STL 同大小），旧 clean_main 28 条仍可看；
+- `app/experiments.py` 的 `ensure_gt` 支持从 `metadata._reference_program` 重建 GT（导入任务）；README/APP 说明；
+- 测试：`pytest tests/cad` → **280 passed**；新增 experiments page 2、features 1、sandbox 1、run_wiring 1、app_pipeline 1 个测试。
+
+---
+
 ## 待确认事项
 
 1. **外部数据许可**：Text-to-CadQuery 为 CC BY-NC-SA 4.0，仅非商业研究、派生数据需同许可分享。

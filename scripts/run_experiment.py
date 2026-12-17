@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 from datetime import datetime, timezone
@@ -207,6 +208,10 @@ def main() -> int:
     parser.add_argument("--python", default=sys.executable)
     parser.add_argument("--resume", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--initial-playbook", default=None,
+                        help="playbook snapshot used to warm-start adaptation (text file); "
+                             "its sibling playbook_meta.jsonl / playbook_audit.jsonl are copied "
+                             "into <out>/<group>/r<k>/adapt before the run")
     args = parser.parse_args()
 
     groups = [group.strip() for group in args.groups.split(",") if group.strip()]
@@ -240,6 +245,23 @@ def main() -> int:
                 max_tokens=args.max_tokens, playbook=None,
             )
             if "adapt" in commands:
+                if args.initial_playbook:
+                    seed = Path(args.initial_playbook)
+                    if not seed.exists():
+                        raise SystemExit(f"initial playbook not found: {seed}")
+                    adapt_dir = repeat_dir / "adapt"
+                    adapt_dir.mkdir(parents=True, exist_ok=True)
+                    # Continue the previous curator state: copy the sidecar meta/audit
+                    # that belongs to the snapshot (only if not already present, so a
+                    # re-run never clobbers state from an earlier partial attempt).
+                    for sidecar in ("playbook_meta.jsonl", "playbook_audit.jsonl"):
+                        source = seed.parent / sidecar
+                        target = adapt_dir / sidecar
+                        if source.exists() and not target.exists():
+                            shutil.copyfile(source, target)
+                    commands["adapt"] = commands["adapt"] + [
+                        "--initial_playbook_path", str(seed),
+                    ]
                 run_phase(f"{group} r{repeat} adapt", commands["adapt"], args.dry_run)
                 if not args.dry_run:
                     playbook = find_playbook(repeat_dir / "adapt")

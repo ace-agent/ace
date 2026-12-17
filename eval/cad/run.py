@@ -25,6 +25,7 @@ import argparse
 import json
 import locale
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Optional
@@ -244,6 +245,19 @@ def load_initial_playbook(path):
     return raw.decode("utf-8", errors="replace")
 
 
+def next_global_id_after(playbook_text: str) -> int:
+    """Smallest global id that does not collide with an existing playbook.
+
+    ACE initialises ``next_global_id = 1`` regardless of the initial playbook;
+    warm-starting from an existing playbook therefore reused ids such as
+    ``cfp-00023`` for new entries.  The app pipeline already derives the next
+    id from the text (``app.pipeline._next_global_id``); the experiment runner
+    must do the same when an initial playbook is provided.
+    """
+    suffixes = [int(match) for match in re.findall(r"(?m)^\[[a-z]+-(\d+)\]", playbook_text or "")]
+    return max(suffixes, default=0) + 1
+
+
 def main():
     args = parse_args()
 
@@ -341,6 +355,10 @@ def main():
         reflector=reflector,
         curator=curator,
     )
+    if initial_playbook:
+        # Warm start: continue numbering after the largest existing bullet id,
+        # otherwise the curator reuses ids that already exist in the snapshot.
+        ace_system.next_global_id = next_global_id_after(initial_playbook)
     if args.playbook_mode == "none":
         # ACE falls back to its default section template for a falsy playbook;
         # B0 must start with literally nothing in context.

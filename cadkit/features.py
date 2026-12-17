@@ -173,6 +173,7 @@ def derive_hole_spec(
     *,
     tolerance: float = 0.05,
     radius_tolerance: float = 0.01,
+    diameter_tolerance: float = 0.05,
 ) -> Optional[Dict[str, Any]]:
     """Build the ``holes`` constraint that the reference geometry satisfies.
 
@@ -203,11 +204,45 @@ def derive_hole_spec(
 
     for spec in specs:
         spec["positions"].sort()
+
+    # The validator matches a measured hole to a group when
+    # ``abs(hole_diameter - group_diameter) <= diameter_tolerance``.  Groups whose
+    # diameters are closer than two tolerances would therefore both match the
+    # same holes (seen with FutureCAD's near-equal arc/circle diameters).  Merge
+    # such groups until their diameter windows no longer overlap; when the
+    # merged holes mix through/blind, the through check is dropped for that
+    # group (through=None) but count/positions are kept.
+    merged = True
+    while merged and len(specs) > 1:
+        merged = False
+        for i in range(len(specs)):
+            for j in range(i + 1, len(specs)):
+                if abs(specs[i]["diameter"] - specs[j]["diameter"]) <= 2 * diameter_tolerance:
+                    first, second = specs[i], specs[j]
+                    total = first["count"] + second["count"]
+                    first["diameter"] = (
+                        first["diameter"] * first["count"] + second["diameter"] * second["count"]
+                    ) / total
+                    first["count"] = total
+                    first["positions"] = sorted(first["positions"] + second["positions"])
+                    if first["through"] != second["through"]:
+                        first["through"] = None
+                    specs.pop(j)
+                    merged = True
+                    break
+            if merged:
+                break
+
     specs.sort(key=lambda spec: (-spec["count"], spec["diameter"]))
     if len(specs) == 1:
         spec = dict(specs[0])
+        if spec.get("through") is None:
+            spec.pop("through", None)
         spec["tolerance"] = tolerance
         return spec
+    for spec in specs:
+        if spec.get("through") is None:
+            spec.pop("through", None)
     return {"groups": specs, "tolerance": tolerance}
 
 

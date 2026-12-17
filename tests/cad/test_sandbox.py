@@ -87,3 +87,10 @@ def test_child_env_redirects_home_and_temp_into_workdir(cad_workdir):
     assert env["PYTHONHASHSEED"] == "0"
     assert env["PYTHONPATH"]
     assert Path(env["PYTHONPATH"]).is_dir()
+
+
+def test_copy_import_is_allowed_for_reference_programs():
+    from cadkit.sandbox import check_program_source
+
+    source = "import cadquery as cq\nimport copy\nresult = copy.deepcopy(cq.Workplane('XY').box(1, 1, 1))\n"
+    assert check_program_source(source) == []

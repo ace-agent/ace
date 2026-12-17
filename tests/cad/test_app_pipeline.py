@@ -288,3 +288,19 @@ def test_hint_mentions_attempts_only_after_repeated_failure():
         "已尝试 3 次仍未通过"
     )
     assert pipeline._hint_for("success", False, "p", True, 3) is None
+
+
+def test_find_seed_prefers_committed_snapshot_over_results(cad_workdir, monkeypatch):
+    """After the FutureCAD adoption app/seed is canonical; results/ is only a fallback."""
+    fake_root = cad_workdir / "fake_root"
+    seed = fake_root / "app" / "seed" / "playbook.txt"
+    seed.parent.mkdir(parents=True)
+    seed.write_text("## CAD_X\n\n[cfp-00001] helpful=1 harmful=0 :: seed\n", encoding="utf-8")
+    fallback = fake_root / "results" / "experiment_clean20" / "B4" / "r1" / "adapt" / "ace_run_x" / "final_playbook.txt"
+    fallback.parent.mkdir(parents=True)
+    fallback.write_text("## CAD_X\n\n[cfp-00002] helpful=1 harmful=0 :: old result\n", encoding="utf-8")
+    monkeypatch.setattr(pipeline, "ROOT", fake_root)
+
+    assert pipeline.find_seed_playbook() == seed
+    seed.unlink()
+    assert pipeline.find_seed_playbook() == fallback

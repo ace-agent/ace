@@ -218,3 +218,11 @@ def test_dataset_splits_and_families_are_tagged():
 
     assert counts == {"train": 18, "val": 9, "test": 9}
     assert {"basic", "hole", "fillet", "cut", "combo", "shell", "loft", "multi_body", "interaction"} <= families
+
+
+def test_next_global_id_after_existing_playbook():
+    from eval.cad.run import next_global_id_after
+
+    text = "## CAD_X\n\n[cfp-00001] helpful=0 harmful=0 :: a\n[cvr-00035] helpful=1 harmful=0 :: b\n"
+    assert next_global_id_after(text) == 36
+    assert next_global_id_after("") == 1

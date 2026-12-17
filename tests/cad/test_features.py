@@ -271,3 +271,17 @@ def test_split_hole_faces_are_one_hole():
     # but the part is the same, so grading must accept it
     result = validate(report_alt, derive_constraints_from_report(report_ref))
     assert result["passed"] is True, result["failed_checks"]
+
+
+def test_near_equal_diameter_holes_are_merged_for_grading():
+    """FutureCAD has holes differing by <0.05 mm; their groups must not overlap."""
+    report = inspect_workplane(
+        cq.Workplane("XY").box(60, 40, 10).faces(">Z").workplane()
+        .pushPoints([(-15, 0)]).hole(3.0)
+        .pushPoints([(15, 0)]).hole(3.02)
+    )
+    spec = derive_hole_spec(report)
+    assert "groups" not in spec
+    assert spec["count"] == 2
+    assert spec["diameter"] == pytest.approx(3.01, abs=1e-6)
+    assert validate(report, {"holes": spec})["passed"] is True

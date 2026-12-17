@@ -98,17 +98,19 @@ def state_paths(state_dir: Path = STATE_DIR) -> Dict[str, Path]:
 
 
 def find_seed_playbook() -> Optional[Path]:
-    """Best available adapted playbook: the clean rerun, else the committed snapshot."""
-    patterns = (
-        "results/experiment_clean20/B4/r*/adapt/**/final_playbook.txt",
-    )
-    for pattern in patterns:
-        candidates = sorted(ROOT.glob(pattern))
-        if candidates:
-            return candidates[-1]
-    # committed snapshot so a fresh checkout still opens with an adapted playbook
+    """Canonical seed: the committed snapshot, then the clean B4 rerun.
+
+    The committed snapshot (app/seed/playbook.txt) is the app's default: after
+    the FutureCAD-50 warm-start experiment it holds the r1 final playbook.
+    ``results/`` is gitignored and absent in a fresh clone, so it must not take
+    precedence over the versioned seed (otherwise ``--reseed`` in a dev
+    checkout would silently revert to an older clean20 playbook).
+    """
     snapshot = ROOT / "app" / "seed" / "playbook.txt"
-    return snapshot if snapshot.exists() else None
+    if snapshot.exists():
+        return snapshot
+    candidates = sorted(ROOT.glob("results/experiment_clean20/B4/r*/adapt/**/final_playbook.txt"))
+    return candidates[-1] if candidates else None
 
 
 def ensure_state(state_dir: Path = STATE_DIR, reseed: bool = False) -> Dict[str, Path]:

@@ -12,3 +12,4 @@ eval/cad/data/external_t2cq_*.jsonl
 eval/cad/data/cad_all.jsonl
 data/curated/
 app/state/
+data/FutureCAD/

@@ -102,3 +102,31 @@ def test_invalid_run_ids_are_rejected(cad_workdir, monkeypatch):
     for bad in ("demo/B4/r1", "demo/B4/r1/other", "demo/../r1/adapt", "no/such/run/eval"):
         with pytest.raises(KeyError):
             experiments.list_cases(bad)
+
+
+def test_ensure_gt_supports_private_reference_program(cad_workdir):
+    """Imported tasks (no generator_params) rebuild GT from _reference_program."""
+    task = {
+        "task_id": "fc-test-0001",
+        "instruction": "Create a 20 x 10 x 5 mm box centred at the origin.",
+        "units": "mm",
+        "coordinate_system": {},
+        "constraints": {"expected_solid_count": 1},
+        "tolerances": {"length": 0.01, "volume_rel": 0.001},
+        "output_format": "step",
+        "metadata": {
+            "_reference_program": 'import cadquery as cq\nresult = cq.Workplane("XY").box(20.0, 10.0, 5.0)\n'
+        },
+    }
+    info = experiments.ensure_gt(task, cad_workdir / "state")
+    assert info["available"] is True
+    assert info["status"] == "success"
+    assert info["constraints_passed"] is True
+    assert "result =" in info["program"]
+    assert info["stl_url"]
+
+
+def test_ensure_gt_unavailable_without_reference():
+    info = experiments.ensure_gt({"task_id": "x", "metadata": {}}, Path("."))
+    assert info["available"] is False
+    assert "reference" in info["reason"].lower() or "参考" in info["reason"]
