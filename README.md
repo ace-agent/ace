@@ -243,8 +243,9 @@ python -m app.server --port 8000
 
 - **offline adaptation（实验阶段）**：`scripts/run_experiment.py` / `eval.cad.run` 在任务集上迭代更新
   Playbook，得到已适应快照（`results/.../final_playbook.txt`）。
-- **首次打开应用**：`app/pipeline.py` 从最新已适应快照初始化（`results/experiment_clean20/...`；
-  没有时回退到仓库内 `app/seed/playbook.txt` 快照）。
+- **首次打开应用**：`app/pipeline.py` 从最新已适应快照初始化（本地有 `results/experiment_clean20/...` 时用它；
+  GitHub 新 clone 没有 `results/` 时回退到仓库内 `app/seed/playbook.txt` 快照，当前是 clean20 B4 r1 的
+  35 条经验，连同 meta/audit 一起提交）。
 - **online adaptation（使用阶段）**：每次尝试 = 一次 ACE step：Generator → 沙箱执行 → 几何检查 →
   证据 brief → Reflector（引用校验）→ Curator（去重/晋升/淘汰/剪枝）→ 写回 `app/state/playbook.txt`；
   失败会自动带着 reflection 与更新后的 Playbook 重试，直到通过或达到「尝试上限」。
@@ -356,7 +357,7 @@ python -m pytest tests/cad -q
 | `data/external/`、`data/curated/` | ❌ | 导入数据、生成/筛选后的任务（脚本可重建） |
 | `results/` | ❌ | 实验产物（按需重跑） |
 | `app/state/` | ❌ | Web 应用状态（Playbook、运行历史） |
-| `app/seed/` | ✅ | 默认种子 Playbook 快照（19 条经验） |
+| `app/seed/` | ✅ | 默认种子 Playbook 快照（35 条经验，clean20 B4 r1 适应结果） |
 
 任务格式（JSONL）与判分字段见 [cadkit/task_schema.py](cadkit/task_schema.py) 和 [docs/DATA_PIPELINE.md](docs/DATA_PIPELINE.md)；新数据的放置、模板与校验见 [docs/TASK_FORMAT.md](docs/TASK_FORMAT.md)。
 

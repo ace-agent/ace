@@ -74,7 +74,7 @@ attempt = 1 .. max_attempts
 - **offline adaptation（实验阶段）**：用一批任务运行 `run_experiment.py` / `eval.cad.run`，
   Reflector + Curator 反复更新 Playbook；当前应用首次启动时使用的就是实验产出的已适应 Playbook
   快照（`app/state/playbook.txt` 从最近一次 B4 适应结果复制；仓库里还提交了 `app/seed/` 快照，
-  保证新检出也能直接使用）。
+  2026-12-17 刷新为 clean20 B4 r1 的 final_playbook（35 条），保证新检出也能直接使用）。
 - **online adaptation（使用阶段）**：每个用户请求都是一次「单样本 ACE 步骤」——生成、执行、
   反思、整理，并持久化到应用自己的 Playbook。
 
@@ -204,9 +204,11 @@ API：`GET /api/experiments`、`/api/experiments/cases?run=…`、`/api/experime
 ## 种子 Playbook
 
 - 首次启动：`ensure_state()` 依次尝试
-  `results/experiment_clean20/B4/.../final_playbook.txt` → 仓库内 `app/seed/playbook.txt`；
-- 提交的种子（`app/seed/playbook.txt`）是从 B4 适应结果复制而来的快照；
-- 种子只初始化一次；之后的在线更新持续累积在 `app/state/`；可用
+  `results/experiment_clean20/B4/.../final_playbook.txt`（本地存在结果时）→ 仓库内 `app/seed/playbook.txt`；
+- 提交的种子（`app/seed/playbook.txt` + `playbook_meta.jsonl` + `playbook_audit.jsonl`）是
+  **clean20 B4 r1 的 final_playbook 快照（35 条）**，2026-12-17 从旧的 v3 快照刷新而来；
+  GitHub 新 clone 没有 `results/`，因此开箱就用这份种子；
+- 种子只初始化一次；之后的在线更新持续累积在 `app/state/`（gitignored）；可用
   `& $py -m app.server --reseed` 用最新 `results/experiment_clean20` 适应结果重新初始化。
 
 ## 文件

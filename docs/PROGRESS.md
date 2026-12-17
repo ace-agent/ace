@@ -964,7 +964,7 @@ playbook 可能包含针对这些任务的经验，结果不可用于论文。B0
 | `app/pipeline.py` | 生成 → 沙箱执行 → Level 0–3 检查 → STL → 证据 brief → Reflector → Curator → 持久化 |
 | `app/static/{index.html,styles.css,app.js,viewer.js}` | 深色主题前端：提示输入、进度、3D 查看器（three.js r160 + OrbitControls，本地 vendored）、代码高亮、几何检查表、Playbook 更新、历史 |
 | `app/static/vendor/{three.module.js,OrbitControls.js}` | 本地依赖（不依赖 CDN） |
-| `app/seed/` | 默认种子 Playbook 快照（来自实验 v3 B4 r3 适应结果，19 条） |
+| `app/seed/` | 默认种子 Playbook 快照（2026-12-17 刷新为 clean20 B4 r1 final_playbook，35 条；此前是 v3 B4 r3 的 19 条） |
 | `docs/APP.md` | 使用说明、架构、offline→online adaptation 说明、隔离约定、限制 |
 | `tests/cad/test_app_pipeline.py` | 6 个测试（JSON 解析、id 计数、状态目录隔离、种子存在） |
 
@@ -1185,6 +1185,19 @@ housing 的"stock→pocket→fillet→bores"顺序对 plate 帮助有限（plate
 - 测试：`tests/cad/test_experiments_page.py` 4 个用例；`pytest tests/cad` → 274 passed；
   临时服务验证全部接口与页面资源返回 200、GT/模型 STL 均可取；`node --check` 通过；
 - 文档：README、docs/APP.md 同步。
+
+---
+
+## Phase 9i — 刷新应用默认种子 Playbook（2026-12-17）
+
+- 发现 `app/seed/` 仍是旧 v3 B4 r3 的 19 条快照，与当前 clean20 B4 适应结果不一致；
+- 用 `results/experiment_clean20/B4/r1/adapt/.../final_playbook.txt` 及同目录 `playbook_meta.jsonl`、
+  `playbook_audit.jsonl` 刷新 `app/seed/`（35 条）；clean 测试集上 B4 r1 为 27/28；
+- GitHub 新 clone（无 `results/`）首次启动回退至 `app/seed/`，因此开箱即带 clean20 B4 的初始经验；
+  本地有 `results/` 时 `find_seed_playbook()` 仍优先用 `results/...`（当前 r2，32 条），`--reseed` 行为不变；
+- 文档：README、docs/APP.md、本文件同步种子条数与来源；
+- 验证：仅有 `app/seed/` 的临时 clone 目录下 `ensure_state` 可复制出 35 条 playbook + 35 行 meta + audit；
+  `pytest tests/cad/test_app_pipeline.py` 通过。
 
 ---
 
