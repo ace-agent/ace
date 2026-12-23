@@ -55,6 +55,11 @@
               <span class="slider"></span>
               <span class="switch-label">在线更新 Playbook</span>
             </label>
+            <label class="switch" title="对 6 视角工程图调用视觉模型核验（需在环境变量配置 VISION_MODEL）">
+              <input type="checkbox" id="visualReview" />
+              <span class="slider"></span>
+              <span class="switch-label">视觉自检（VLM）</span>
+            </label>
             <label class="select">
               <span class="switch-label">模型档位</span>
               <select id="profile">
@@ -171,6 +176,6 @@
     </div>
   </div>
 
-  <script type="module" src="/static/app.js?v=7"></script>
+  <script type="module" src="/static/app.js?v=8"></script>
 </body>
 </html>

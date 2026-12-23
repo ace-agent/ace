@@ -14,6 +14,8 @@ const STAGE_LABELS = {
   generating: '正在生成 CadQuery 程序',
   executing: '正在执行并检查几何',
   meshing: '正在生成 3D 预览网格',
+  rendering: '正在生成 6 视角工程渲染图',
+  visual_review: '视觉模型正在核验多视角图',
   reflecting: '正在基于几何证据反思',
   curating: '正在整理 Playbook',
   done: '完成',
@@ -234,7 +236,33 @@ function renderChecks(record) {
       <thead><tr><th>检查项</th><th>结果</th><th>期望</th><th>实际</th></tr></thead>
       <tbody>${rows}</tbody>
     </table>`;
-  } else if (!html) {
+  }
+  const audit = record.spatial_audit || {};
+  const auditIssues = audit.major_issues || [];
+  const auditWarnings = audit.warnings || [];
+  if (audit.summary_text) {
+    html += `<div class="pb-summary" style="margin-top:10px">空间/语义内核审查：${escapeHtml(audit.summary_text)}</div>`;
+  }
+  if (auditIssues.length) {
+    html += auditIssues.map((i) => `<div class="pb-op"><div class="pb-head"><span class="pb-type">语义问题</span><span class="pb-id">${escapeHtml(i.code || '')}</span></div><div class="pb-content">${escapeHtml(i.message || '')}</div></div>`).join('');
+  }
+  if (auditWarnings.length) {
+    html += auditWarnings.map((w) => `<div class="pb-op"><div class="pb-head"><span class="pb-type">提示</span><span class="pb-id">${escapeHtml(w.code || '')}</span></div><div class="pb-content">${escapeHtml(w.message || '')}</div></div>`).join('');
+  }
+  const vr = record.visual_review;
+  if (vr && vr.visual_verdict) {
+    html += `<div class="pb-summary" style="margin-top:10px">多视角视觉审查：<b>${escapeHtml(vr.visual_verdict)}</b> ${vr.summary ? '· ' + escapeHtml(vr.summary) : ''}</div>`;
+    if ((vr.issues || []).length) {
+      html += vr.issues.map((i) => `<div class="pb-op"><div class="pb-head"><span class="pb-type">${escapeHtml(i.severity || 'issue')}</span><span class="pb-id">${escapeHtml(i.view || '')}</span></div><div class="pb-content">${escapeHtml(i.description || '')}${i.fix_suggestion ? ' → ' + escapeHtml(i.fix_suggestion) : ''}</div></div>`).join('');
+    }
+  }
+  if (record.preview_url) {
+    html += `<div class="pb-summary" style="margin-top:10px">6 视角工程渲染图（点击查看大图）</div>
+      <a href="${escapeHtml(record.preview_url)}" target="_blank" rel="noopener">
+        <img src="${escapeHtml(record.preview_url)}" alt="6-view CAD preview" style="width:100%;max-width:720px;border-radius:8px;border:1px solid rgba(255,255,255,0.12);margin-top:6px;display:block" />
+      </a>`;
+  }
+  if (!html) {
     const label = STATUS_LABELS[record.status] || record.status;
     html = `<div class="checks-empty">没有可显示的几何检查项（执行状态：${escapeHtml(label)}）。</div>`;
   }
@@ -244,8 +272,16 @@ function renderChecks(record) {
 function renderPlaybookUpdate(record) {
   const container = $('playbookUpdate');
   const info = record.playbook || {};
+  const ret = record.playbook_retrieval || {};
+  let retHtml = '';
+  if (ret && ret.total_entries !== undefined) {
+    const saved = Math.max(0, (ret.approx_tokens_before || 0) - (ret.approx_tokens_after || 0));
+    const alwaysOn = (ret.always_on_ids || []).length;
+    const retrieved = (ret.retrieved_ids || []).length;
+    retHtml = `<div class="pb-summary">按需 Top-K 检索：从 <b>${ret.total_entries}</b> 条中注入 <b>${ret.selected_count}</b> 条（常驻 ${alwaysOn} + 检索 ${retrieved}，拦截噪声 ${ret.dropped_noise_count || 0} 条，节省约 <b>${saved}</b> tokens）</div>`;
+  }
   if (!info.enabled) {
-    container.innerHTML = '<div class="checks-empty">本次生成未开启在线更新（未运行 Reflector / Curator）。</div>';
+    container.innerHTML = retHtml + '<div class="checks-empty">本次生成未开启在线更新（未运行 Reflector / Curator）。</div>';
     return;
   }
   const ops = info.operations || [];
@@ -255,7 +291,7 @@ function renderPlaybookUpdate(record) {
     delete: '删除',
     remove: '删除',
   };
-  let html = `<div class="pb-summary">Playbook 现有 <b>${info.entries_total ?? '—'}</b> 条经验 · 本次产生 <b>${ops.length}</b> 条变更</div>`;
+  let html = retHtml + `<div class="pb-summary">Playbook 现有 <b>${info.entries_total ?? '—'}</b> 条经验 · 本次产生 <b>${ops.length}</b> 条变更${info.rejected_noise ? ` · 拦截噪声 <b>${info.rejected_noise}</b> 条` : ''}${info.compacted ? ` · 精简 <b>${info.compacted}</b> 条` : ''}</div>`;
   if (ops.length === 0) {
     html += '<div class="checks-empty">本次反思没有产生需要写入的新经验（或已有相同条目）。</div>';
   } else {
@@ -342,6 +378,7 @@ async function generate() {
       body: JSON.stringify({
         instruction,
         adapt: $('adapt').checked,
+        visual_review: Boolean($('visualReview') && $('visualReview').checked),
         profile: $('profile').value,
         attempts: parseInt($('attempts').value, 10) || 1,
       }),

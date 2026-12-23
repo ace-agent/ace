@@ -19,6 +19,8 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from ace.core import Reflector
 
+from .noise_filter import classify_playbook_noise, is_harness_noise_execution
+
 __all__ = [
     "ALLOWED_SECTIONS",
     "MAX_DELTA_ITEMS",
@@ -113,17 +115,25 @@ def extract_brief(environment_feedback: Any) -> Optional[Dict[str, Any]]:
 def validate_reflection(
     reflection: Dict[str, Any],
     brief: Optional[Dict[str, Any]],
+    *,
+    filter_noise: bool = True,
 ) -> Dict[str, Any]:
     """Filter a reflection against the brief and return the accepted items.
 
     Unknown or missing evidence references cause the item to be dropped, which
     is recorded in ``dropped`` so that "how often did the model hallucinate"
-    can be measured per run.
+    can be measured per run. When ``filter_noise=True``, harness/emission noise
+    executions drop all lessons/deltas and set ``skip_curation=True``.
     """
     refs = set((brief or {}).get("evidence_refs") or [])
     evidence_available = bool(refs)
     dropped: List[Dict[str, str]] = []
     used_refs: List[str] = []
+
+    is_noise_exec = False
+    noise_exec_reason: Optional[str] = None
+    if filter_noise and brief is not None:
+        is_noise_exec, noise_exec_reason = is_harness_noise_execution(brief)
 
     def _drop(kind: str, reason: str) -> None:
         dropped.append({"kind": kind, "reason": reason})
@@ -169,6 +179,14 @@ def validate_reflection(
         if not statement:
             _drop("lesson", "empty statement")
             continue
+        if is_noise_exec:
+            _drop("lesson", f"harness_noise_execution: {noise_exec_reason}")
+            continue
+        if filter_noise:
+            noise_cat = classify_playbook_noise(statement)
+            if noise_cat is not None:
+                _drop("lesson", f"playbook_noise: {noise_cat}")
+                continue
 
         applicability = item.get("applicability")
         if not isinstance(applicability, dict) or not applicability:
@@ -209,6 +227,14 @@ def validate_reflection(
         if not content:
             _drop("recommended_delta", "empty content")
             continue
+        if is_noise_exec:
+            _drop("recommended_delta", f"harness_noise_execution: {noise_exec_reason}")
+            continue
+        if filter_noise:
+            noise_cat = classify_playbook_noise(content)
+            if noise_cat is not None:
+                _drop("recommended_delta", f"playbook_noise: {noise_cat}")
+                continue
         deltas.append({"section": section, "content": content})
     if len(deltas) > MAX_DELTA_ITEMS:
         _drop("recommended_delta", f"truncated {len(deltas) - MAX_DELTA_ITEMS} extra item(s)")
@@ -242,6 +268,8 @@ def validate_reflection(
         "confidence": _clamp_confidence(reflection.get("confidence")),
         "refs_used": ordered_refs,
         "dropped": dropped,
+        "skip_curation": is_noise_exec,
+        "skip_curation_reason": noise_exec_reason,
     }
 
 
@@ -268,6 +296,9 @@ def render_reflection(validated: Dict[str, Any]) -> str:
         "dropped_items": len(validated["dropped"]),
         "bullet_tags": validated.get("bullet_tags", []),
     }
+    if validated.get("skip_curation"):
+        payload["skip_curation"] = True
+        payload["skip_curation_reason"] = validated.get("skip_curation_reason")
     return json.dumps(payload, ensure_ascii=False, indent=2)
 
 
@@ -283,8 +314,9 @@ class CadReflector(Reflector):
     unchanged (fail open - never lose a reflection).
     """
 
-    def __init__(self, *args, **kwargs):
+    def __init__(self, *args, filter_noise: bool = True, **kwargs):
         super().__init__(*args, **kwargs)
+        self.filter_noise = filter_noise
         self._validations: Dict[str, Dict[str, Any]] = {}
         self._validation_lock = threading.Lock()
 
@@ -299,7 +331,11 @@ class CadReflector(Reflector):
         if reflection is None:
             return response, bullet_tags, call_info
 
-        validated = validate_reflection(reflection, extract_brief(environment_feedback))
+        validated = validate_reflection(
+            reflection,
+            extract_brief(environment_feedback),
+            filter_noise=self.filter_noise,
+        )
         call_id = kwargs.get("call_id") or (args[8] if len(args) > 8 else "reflect")
         with self._validation_lock:
             self._validations[str(call_id)] = validated

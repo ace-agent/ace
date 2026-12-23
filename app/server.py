@@ -48,7 +48,14 @@ for _stream in (sys.stdout, sys.stderr):
         pass
 
 STATIC_DIR = ROOT / "app" / "static"
-FILE_WHITELIST = {"program.py", "model.step", "model.stl", "geometry_report.json", "execution.json"}
+FILE_WHITELIST = {
+    "program.py",
+    "model.step",
+    "model.stl",
+    "preview_views.png",
+    "geometry_report.json",
+    "execution.json",
+}
 
 
 class JobStore:
@@ -95,6 +102,11 @@ async def api_generate(request: web.Request) -> web.Response:
 
     adapt = bool(payload.get("adapt", True))
     profile = str(payload.get("profile") or "default")
+    visual_review = bool(payload.get("visual_review", False))
+    try:
+        top_k = int(payload.get("top_k", 12))
+    except (TypeError, ValueError):
+        top_k = 12
     try:
         attempts = int(payload.get("attempts", 3))
     except (TypeError, ValueError):
@@ -121,6 +133,8 @@ async def api_generate(request: web.Request) -> web.Response:
                 state_dir=state_dir,
                 progress=progress,
                 max_attempts=attempts,
+                top_k=top_k,
+                visual_review=visual_review,
             )
             job["result"] = result
             job["state"] = "done"

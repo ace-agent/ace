@@ -41,14 +41,15 @@ for _stream in (sys.stdout, sys.stderr):
 from .baselines import NoOpCurator, NoOpReflector
 from .curator import CadCurator, make_store
 from .data_processor import DataProcessor, load_data
+from .generator import CadGenerator
 from .playbook import CAD_SECTIONS
 from .prompts.cad_curator import CAD_CURATOR_PROMPT, CAD_CURATOR_PROMPT_NO_GT
 from .prompts.cad_generator import CAD_GENERATOR_PROMPT
 from .prompts.cad_reflector import CAD_REFLECTOR_PROMPT, CAD_REFLECTOR_PROMPT_NO_GT
 from .reflection import CadReflector
+from .retriever import PlaybookRetriever
 
 from ace import ACE, ACEBatch
-from ace.core import Generator
 from utils import initialize_clients
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -123,6 +124,8 @@ def parse_args():
                         help="Skip the STEP export/re-import consistency check")
 
     # Evaluation helpers
+    parser.add_argument("--offset", type=int, default=0,
+                        help="Skip the first N samples per split (useful for running remaining slices)")
     parser.add_argument("--limit", type=int, default=None,
                         help="Use only the first N samples per split (smoke tests)")
     parser.add_argument("--initial_playbook_path", type=str, default=None)
@@ -147,6 +150,14 @@ def parse_args():
                         help="Ablation A2: do not store applicability metadata")
     parser.add_argument("--ablate-curation-passes", action="store_true",
                         help="Ablation A3: disable dedup / promotion / retirement / pruning")
+    parser.add_argument("--playbook-top-k", type=int, default=12,
+                        help="Retrieve at most K relevant bullets per call (0 = inject full playbook)")
+    parser.add_argument("--playbook-always-on", type=int, default=4,
+                        help="Number of high-value core bullets always included in Top-K retrieval")
+    parser.add_argument("--no-noise-filter", action="store_true",
+                        help="Disable hard harness/evaluator noise filtering in Reflector/Curator/Retriever")
+    parser.add_argument("--no-concise-rules", action="store_true",
+                        help="Disable automatic rule length/sentence compaction in PlaybookStore")
 
     # Prompt / output configuration
     parser.add_argument("--json_mode", action=argparse.BooleanOptionalAction, default=True,
@@ -181,6 +192,7 @@ def preprocess_data(
     verify_roundtrip,
     feedback_mode="evidence",
     grading_mode="constraints",
+    offset=0,
 ):
     """Load CAD tasks and wrap them in a DataProcessor."""
     config_path = Path(data_config)
@@ -208,6 +220,8 @@ def preprocess_data(
         if key not in config:
             return None
         samples = processor.process_task_data(load_data(str(_resolve(config[key]))))
+        if offset:
+            samples = samples[offset:]
         if limit is not None:
             samples = samples[:limit]
         return samples
@@ -290,6 +304,7 @@ def main():
         verify_roundtrip=not args.no_roundtrip,
         feedback_mode=args.feedback_mode,
         grading_mode=args.grading_mode,
+        offset=args.offset,
     )
 
     playbook_path = resolve_initial_playbook(
@@ -307,21 +322,38 @@ def main():
                   f"Template: {DEFAULT_PLAYBOOK}")
 
     # Playbook sidecar (applicability / evidence / status) lives next to results.
+    filter_noise = not args.no_noise_filter
+    enforce_concise = not args.no_concise_rules
     store = make_store(
         args.save_path,
         ablate_applicability=args.ablate_applicability,
         ablate_curation_passes=args.ablate_curation_passes,
+        filter_noise=filter_noise,
+        enforce_concise=enforce_concise,
+    )
+
+    retriever = (
+        PlaybookRetriever(
+            top_k=args.playbook_top_k,
+            always_on_k=args.playbook_always_on,
+            use_applicability=not args.ablate_applicability,
+            filter_noise=filter_noise,
+        )
+        if args.playbook_top_k > 0
+        else None
     )
 
     # Custom agents: CAD prompts for all three roles, stock ACE otherwise.
     # Clients are constructed here because injected agents need them; ACE builds
     # the same clients internally for its own defaults (no network calls).
     gen_client, ref_client, cur_client = initialize_clients(api_provider)
-    cad_generator = Generator(
+    cad_generator = CadGenerator(
         gen_client, api_provider, generator_model, max_tokens,
         prompt_template=CAD_GENERATOR_PROMPT,
         temperature=temperature,
         extra_body=extra_body,
+        retriever=retriever,
+        meta_loader=store.load_meta if retriever is not None else None,
     )
     if args.no_reflection:
         reflector = NoOpReflector()
@@ -332,6 +364,7 @@ def main():
             prompt_template=CAD_REFLECTOR_PROMPT,
             prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
             temperature=temperature, extra_body=extra_body,
+            filter_noise=filter_noise,
         )
         curator = CadCurator(
             cur_client, api_provider, curator_model, max_tokens,
@@ -386,6 +419,10 @@ def main():
         "reflection_enabled": not args.no_reflection,
         "ablate_applicability": args.ablate_applicability,
         "ablate_curation_passes": args.ablate_curation_passes,
+        "playbook_top_k": args.playbook_top_k,
+        "playbook_always_on": args.playbook_always_on,
+        "noise_filter": filter_noise,
+        "enforce_concise_rules": enforce_concise,
         "cad_playbook_meta": str(store.meta_path),
         "cad_playbook_audit": str(store.audit_path),
         "api_provider": api_provider,
@@ -398,6 +435,7 @@ def main():
         "cad_timeout_s": args.timeout_s,
         "cad_verify_roundtrip": not args.no_roundtrip,
         "cad_data_config": str(args.data_config),
+        "offset": args.offset,
         "limit": args.limit,
     }
 
@@ -422,6 +460,8 @@ def main():
         quality = store.quality_report(ace_system.playbook)
         if hasattr(curator, "curation_stats"):
             quality.update(curator.curation_stats())
+        if hasattr(cad_generator, "retrieval_stats"):
+            quality["retrieval"] = cad_generator.retrieval_stats()
         quality["meta_path"] = str(store.meta_path)
         quality["audit_path"] = str(store.audit_path)
         quality_path = Path(args.save_path) / "playbook_quality.json"

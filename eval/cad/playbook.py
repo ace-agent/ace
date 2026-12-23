@@ -29,6 +29,13 @@ from typing import Any, Dict, Iterable, List, Optional, Sequence, Set, Tuple
 from playbook_utils import parse_playbook_line
 from utils import get_section_slug
 
+from .noise_filter import (
+    MAX_RULE_CHARS,
+    MAX_RULE_SENTENCES,
+    classify_playbook_noise,
+    compact_rule_text,
+)
+
 __all__ = [
     "CAD_SECTIONS",
     "DEFAULT_MAX_ENTRIES_PER_SECTION",
@@ -37,6 +44,7 @@ __all__ = [
     "initial_playbook_text",
     "parse_entries",
     "remove_entries",
+    "replace_entry_content",
     "numbers_in",
     "detect_task_specific_numbers",
     "is_parametric",
@@ -142,6 +150,20 @@ def remove_entries(playbook_text: str, ids: Iterable[str]) -> Tuple[str, List[st
     return "\n".join(kept), removed
 
 
+def replace_entry_content(playbook_text: str, bullet_id: str, new_content: str) -> str:
+    """Replace the text content of one bullet while preserving id and counters."""
+    lines: List[str] = []
+    for line in playbook_text.splitlines():
+        parsed = parse_playbook_line(line)
+        if parsed and parsed["id"] == bullet_id:
+            lines.append(
+                f"[{parsed['id']}] helpful={parsed['helpful']} harmful={parsed['harmful']} :: {new_content}"
+            )
+        else:
+            lines.append(line)
+    return "\n".join(lines) + ("\n" if playbook_text.endswith("\n") else "")
+
+
 # ---------------------------------------------------------------------------
 # parameterisation
 # ---------------------------------------------------------------------------
@@ -216,6 +238,10 @@ class PlaybookStore:
         retirement_margin: int = DEFAULT_RETIREMENT_MARGIN,
         ablate_applicability: bool = False,
         ablate_curation_passes: bool = False,
+        filter_noise: bool = True,
+        enforce_concise: bool = True,
+        max_rule_chars: int = MAX_RULE_CHARS,
+        max_rule_sentences: int = MAX_RULE_SENTENCES,
     ):
         self.meta_path = Path(meta_path)
         self.audit_path = Path(audit_path) if audit_path is not None else None
@@ -226,6 +252,10 @@ class PlaybookStore:
         # Ablation switches (Phase 7B): keep storage, disable one mechanism.
         self.ablate_applicability = ablate_applicability
         self.ablate_curation_passes = ablate_curation_passes
+        self.filter_noise = filter_noise
+        self.enforce_concise = enforce_concise
+        self.max_rule_chars = max_rule_chars
+        self.max_rule_sentences = max_rule_sentences
 
     # -- sidecar I/O --------------------------------------------------------
     def load_meta(self) -> Dict[str, Dict[str, Any]]:
@@ -287,10 +317,13 @@ class PlaybookStore:
             "retired": [],
             "pruned": [],
             "skipped": [],
+            "rejected_noise": [],
+            "compacted": [],
         }
 
         accepted: List[Dict[str, Any]] = []
         drop_ids: List[str] = []
+        replacements: List[Tuple[str, str]] = []
 
         # ``apply_curator_operations`` appends bullets section by section, so the
         # text order of new bullets is not the operation order. Pair by content.
@@ -314,6 +347,48 @@ class PlaybookStore:
                     reason="no_matching_operation",
                 )
                 continue
+
+            if self.filter_noise:
+                noise_cat = classify_playbook_noise(content)
+                if noise_cat is not None:
+                    drop_ids.append(entry["id"])
+                    summary["rejected_noise"].append({"id": entry["id"], "reason": noise_cat})
+                    self._audit(
+                        action="reject_noise",
+                        step=step,
+                        bullet_id=entry["id"],
+                        section=section,
+                        reason=noise_cat,
+                        task_id=task_id,
+                    )
+                    continue
+
+            if self.enforce_concise:
+                compacted, changed = compact_rule_text(
+                    content,
+                    max_sentences=self.max_rule_sentences,
+                    max_chars=self.max_rule_chars,
+                )
+                if changed:
+                    replacements.append((entry["id"], compacted))
+                    summary["compacted"].append(
+                        {
+                            "id": entry["id"],
+                            "chars_before": len(content),
+                            "chars_after": len(compacted),
+                        }
+                    )
+                    self._audit(
+                        action="compact",
+                        step=step,
+                        bullet_id=entry["id"],
+                        section=section,
+                        chars_before=len(content),
+                        chars_after=len(compacted),
+                        task_id=task_id,
+                    )
+                    content = compacted
+                    entry = {**entry, "content": compacted}
 
             existing = [
                 item
@@ -377,6 +452,8 @@ class PlaybookStore:
             )
 
         text = playbook_after
+        for bullet_id, new_content in replacements:
+            text = replace_entry_content(text, bullet_id, new_content)
         if drop_ids:
             text, _ = remove_entries(text, drop_ids)
 
@@ -568,10 +645,15 @@ class PlaybookStore:
         parametric = 0
         tracked = 0
         evidence_covered = 0
+        noise_entries = 0
+        total_chars = 0
         confidences: List[float] = []
 
         for entry in entries:
             by_section[entry["section"]] = by_section.get(entry["section"], 0) + 1
+            total_chars += len(entry.get("content") or "")
+            if classify_playbook_noise(entry.get("content") or "") is not None:
+                noise_entries += 1
             record = meta.get(entry["id"], {})
             status = record.get("status", "untracked")
             by_status[status] = by_status.get(status, 0) + 1
@@ -600,6 +682,8 @@ class PlaybookStore:
             "evidence_covered": evidence_covered,
             "evidence_coverage_rate": (evidence_covered / total) if total else 0.0,
             "avg_confidence": (sum(confidences) / len(confidences)) if confidences else 0.0,
+            "noise_entries": noise_entries,
+            "avg_rule_chars": round(total_chars / total, 1) if total else 0.0,
             "orphan_meta_ids": sorted(set(meta) - set(ids)),
             "untracked_bullet_ids": [bullet for bullet in ids if bullet not in meta],
         }

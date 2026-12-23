@@ -53,9 +53,12 @@ import playbook_utils  # noqa: E402
 import utils  # noqa: E402  # loads .env, provides initialize_clients/extract_answer
 from ace.core.generator import Generator  # noqa: E402
 from cadkit.evidence import build_reflection_brief  # noqa: E402
+from cadkit.renderer import render_multiview_png  # noqa: E402
+from cadkit.spatial_audit import audit_geometry_against_task  # noqa: E402
 from cadkit.task_schema import CadTask  # noqa: E402
 from eval.cad.curator import CadCurator  # noqa: E402
 from eval.cad.data_processor import DataProcessor  # noqa: E402
+from eval.cad.noise_filter import is_harness_noise_execution  # noqa: E402
 from eval.cad.playbook import (  # noqa: E402
     CAD_SECTIONS,
     PlaybookStore,
@@ -72,6 +75,8 @@ from eval.cad.prompts.cad_reflector import (  # noqa: E402
     CAD_REFLECTOR_PROMPT_NO_GT,
 )
 from eval.cad.reflection import CadReflector  # noqa: E402
+from eval.cad.retriever import PlaybookRetriever, extract_task_signals  # noqa: E402
+from eval.cad.visual_critic import VisualCritic, resolve_vision_config  # noqa: E402
 
 STATE_DIR = ROOT / "app" / "state"
 PROFILE_DIR = ROOT / "configs" / "llm"
@@ -266,6 +271,48 @@ def _hint_for(
     return hint
 
 
+def _build_repair_feedback(
+    *,
+    program: str,
+    status: str,
+    execution: Dict[str, Any],
+    is_correct: bool,
+    spatial_audit: Dict[str, Any],
+    visual_result: Optional[Dict[str, Any]],
+    reflection_text: str,
+) -> str:
+    """Build a structured, surgical feedback packet for the next Generator round."""
+    header = (
+        "Previous attempt failed."
+        if not is_correct
+        else "Previous attempt built geometry but needs geometric/visual revision."
+    )
+    feedback = execution.get("constraints") or {}
+    parts: List[str] = [
+        f"{header} status={status}; failure_type={execution.get('failure_type')}; "
+        f"failed_checks={feedback.get('failed_checks')}; exception={execution.get('exception')}."
+    ]
+    if spatial_audit and spatial_audit.get("summary_text"):
+        parts.append(f"Kernel spatial audit: {spatial_audit['summary_text']}")
+    if visual_result and visual_result.get("visual_verdict") == "needs_revision":
+        issue_lines = [
+            f"- [{item.get('severity', 'major')} / {item.get('view', 'General')}] "
+            f"{item.get('description', '')} -> Fix: {item.get('fix_suggestion', '')}"
+            for item in (visual_result.get("issues") or [])
+            if isinstance(item, dict)
+        ]
+        parts.append(
+            "Visual critic feedback (needs_revision):\n"
+            + ("\n".join(issue_lines) if issue_lines else str(visual_result.get("summary") or ""))
+        )
+    if reflection_text:
+        parts.append(f"Reflector analysis:\n{reflection_text}")
+    if program and program.strip():
+        parts.append(f"Previous CadQuery program (revise surgically):\n{program[:3000]}")
+    parts.append("Fix the listed issues directly and return a complete, valid CadQuery program.")
+    return "\n\n".join(parts)
+
+
 def generate_and_adapt(
     instruction: str,
     *,
@@ -275,16 +322,16 @@ def generate_and_adapt(
     progress: Optional[ProgressFn] = None,
     timeout_s: float = 120.0,
     max_attempts: int = 3,
+    top_k: int = 12,
+    always_on_k: int = 4,
+    render_views: bool = True,
+    visual_review: bool = False,
 ) -> Dict[str, Any]:
-    """Run one ACE4CAD step for a free-form instruction.
+    """Run one ACE4CAD closed-loop generation + optional adaptation cycle.
 
-    Up to ``max_attempts`` attempts are made. After every failed attempt (and
-    after a successful one, when ``adapt`` is on) the geometry evidence is
-    reflected on and curated into the playbook before the next attempt; the
-    next Generator call receives the reflection and the updated playbook.
-
-    Returns a JSON-serialisable dict with the program, geometry summary,
-    playbook update and file locations.
+    Uses Always-On + Top-K Playbook retrieval, hard harness-noise isolation,
+    deterministic kernel spatial audit, 6-view PNG rendering, and optional VLM
+    visual review to drive multi-round surgical repairs.
     """
     instruction = (instruction or "").strip()
     if not instruction:
@@ -312,6 +359,9 @@ def generate_and_adapt(
 
     gen_client, ref_client, cur_client = utils.initialize_clients(provider)
 
+    signals = extract_task_signals(instruction)
+    task_constraints: Dict[str, Any] = {} if signals["is_multi_solid"] else {"expected_solid_count": 1}
+
     task = CadTask(
         task_id=f"app-{run_id}",
         instruction=instruction,
@@ -320,7 +370,7 @@ def generate_and_adapt(
             "origin": "part_centre",
             "axes": {"x": "length", "y": "width", "z": "height"},
         },
-        constraints={"expected_solid_count": 1},
+        constraints=task_constraints,
         tolerances={},
         output_format="step",
         metadata={
@@ -328,6 +378,7 @@ def generate_and_adapt(
             "app_run_id": run_id,
             "difficulty": "interactive",
             "license": "user-provided",
+            "is_multi_solid": signals["is_multi_solid"],
         },
     )
 
@@ -343,6 +394,18 @@ def generate_and_adapt(
     question, context, target = sample["question"], sample["context"], sample["target"]
 
     playbook_text = read_playbook(paths)
+    store = PlaybookStore(
+        meta_path=paths["meta"],
+        audit_path=paths["audit"],
+        filter_noise=True,
+        enforce_concise=True,
+    )
+    retriever = PlaybookRetriever(
+        top_k=top_k,
+        always_on_k=always_on_k,
+        use_applicability=True,
+        filter_noise=True,
+    )
 
     generator = Generator(
         gen_client, provider, gen_model, max_tokens,
@@ -355,11 +418,11 @@ def generate_and_adapt(
             prompt_template=CAD_REFLECTOR_PROMPT,
             prompt_template_no_gt=CAD_REFLECTOR_PROMPT_NO_GT,
             temperature=temperature, extra_body=extra_body,
+            filter_noise=True,
         )
         if adapt
         else None
     )
-    store = PlaybookStore(meta_path=paths["meta"], audit_path=paths["audit"]) if adapt else None
     curator = (
         CadCurator(
             cur_client, provider, cur_model, max_tokens,
@@ -371,6 +434,7 @@ def generate_and_adapt(
         if adapt
         else None
     )
+    critic = VisualCritic(config=resolve_vision_config(settings)) if visual_review else None
 
     usage = {"prompt": 0, "completion": 0}
 
@@ -384,15 +448,24 @@ def generate_and_adapt(
     reflection_text = ""
     reflection_for_gen = "(empty)"
     last: Dict[str, Any] = {}
+    last_retrieval: Dict[str, Any] = {}
 
     for attempt in range(1, max_attempts + 1):
         prefix = f"第 {attempt}/{max_attempts} 次尝试：" if max_attempts > 1 else ""
         attempt_started = time.time()
 
+        playbook_for_gen, retrieval_info = retriever.select(
+            playbook_text,
+            question=question,
+            context=context,
+            meta=store.load_meta(),
+        )
+        last_retrieval = retrieval_info
+
         report("generating", f"{prefix}Generator 正在编写 CadQuery 程序…")
         response, _bullet_ids, call_info = generator.generate(
             question=question,
-            playbook=playbook_text,
+            playbook=playbook_for_gen,
             context=context,
             reflection=reflection_for_gen,
             use_json_mode=False,
@@ -421,86 +494,140 @@ def generate_and_adapt(
             if export_stl(step_path, candidate):
                 stl_path = candidate
 
-        status_attempt = "success" if execution.get("status") == "success" else str(execution.get("status") or "error")
+        spatial_audit = audit_geometry_against_task(
+            report_obj,
+            instruction,
+            step_path=step_path,
+        )
 
-        # ---- reflection + curation after this attempt (online adaptation) ----
+        preview_path: Optional[Path] = None
+        if render_views and step_path and step_path.exists():
+            report("rendering", f"{prefix}正在生成 6 视角工程渲染图…")
+            candidate_png = workdir / "preview_views.png"
+            render_res = render_multiview_png(
+                step_path,
+                candidate_png,
+                title=f"Attempt {attempt}",
+            )
+            if render_res.get("success"):
+                preview_path = candidate_png
+
+        visual_result: Optional[Dict[str, Any]] = None
+        if visual_review and critic is not None and preview_path is not None:
+            report("visual_review", f"{prefix}视觉模型正在核验多视角渲染图…")
+            visual_result = critic.review(
+                instruction,
+                preview_path,
+                geometry_audit_text=spatial_audit.get("summary_text") or "",
+                call_id=f"{run_id}_vlm_a{attempt}",
+                log_dir=str(llm_dir),
+            )
+
+        status_attempt = (
+            "success"
+            if execution.get("status") == "success"
+            else str(execution.get("status") or "error")
+        )
+        needs_repair = (
+            (not is_correct)
+            or bool(spatial_audit.get("major_issues"))
+            or bool(visual_result and visual_result.get("visual_verdict") == "needs_revision")
+        )
+
+        is_noise, noise_reason = is_harness_noise_execution(execution, program=program)
+        skipped_curation_reason: Optional[str] = None
+
+        # ---- noise-safe reflection + curation after this attempt ----
         if adapt:
-            report("reflecting", f"{prefix}Reflector 正在基于几何证据反思…")
-            brief = build_reflection_brief(report_obj, task=task)
-            brief["verdict"] = "correct" if is_correct else "incorrect"
-            refs = brief.setdefault("evidence_refs", [])
-            if "verdict" not in refs:
-                refs.append("verdict")
-            environment_feedback = json.dumps(brief, ensure_ascii=False, indent=2)
-            used_bullets = playbook_utils.extract_playbook_bullets(
-                playbook_text, parsed.get("bullet_ids") or []
-            )
-            reflection_text, bullet_tags, reflect_call = reflector.reflect(
-                question=question,
-                reasoning_trace=response,
-                predicted_answer=program,
-                ground_truth=None,
-                environment_feedback=environment_feedback,
-                bullets_used=used_bullets,
-                use_ground_truth=False,
-                use_json_mode=False,
-                call_id=f"{run_id}_reflect_a{attempt}",
-                log_dir=str(llm_dir),
-            )
-            add_usage(reflect_call)
-            if bullet_tags:
-                playbook_text = playbook_utils.update_bullet_counts(playbook_text, bullet_tags)
-
-            report("curating", f"{prefix}Curator 正在整理 Playbook（去重 / 晋升 / 淘汰 / 剪枝）…")
-            stats = _playbook_stats(playbook_text)
-            new_playbook, _next_id, operations, cur_call = curator.curate(
-                current_playbook=playbook_text,
-                recent_reflection=reflection_text,
-                question_context=context,
-                current_step=attempt,
-                total_samples=max_attempts,
-                token_budget=DEFAULT_TOKEN_BUDGET,
-                playbook_stats=stats,
-                use_ground_truth=False,
-                use_json_mode=False,
-                call_id=f"{run_id}_curate_a{attempt}",
-                log_dir=str(llm_dir),
-                next_global_id=_next_global_id(playbook_text),
-            )
-            add_usage(cur_call)
-            playbook_text = new_playbook
-            write_playbook(paths, playbook_text)
-            for op in operations:
-                item = {
-                    "attempt": attempt,
-                    "id": op.get("id"),
-                    "type": op.get("type"),
-                    "section": op.get("section"),
-                    "content": str(op.get("content") or "")[:400],
-                }
-                operations_all.append(item)
-            reflection_for_gen = reflection_text
-        else:
-            if not is_correct:
-                feedback = execution.get("constraints") or {}
-                reflection_for_gen = (
-                    "Previous attempt failed. "
-                    f"status={status_attempt}; failure_type={execution.get('failure_type')}; "
-                    f"failed_checks={feedback.get('failed_checks')}; "
-                    f"exception={execution.get('exception')}. "
-                    "Fix the problem and return a new program."
-                )
+            if generator_empty or is_noise:
+                skipped_curation_reason = noise_reason or "generator_empty"
+                reflection_text = ""
             else:
-                reflection_for_gen = "(empty)"
+                report("reflecting", f"{prefix}Reflector 正在基于几何证据反思…")
+                brief = build_reflection_brief(report_obj, task=task)
+                brief["verdict"] = "correct" if (is_correct and not needs_repair) else "incorrect"
+                refs = brief.setdefault("evidence_refs", [])
+                if "verdict" not in refs:
+                    refs.append("verdict")
+                if spatial_audit.get("major_issues"):
+                    brief["spatial_audit_issues"] = spatial_audit["major_issues"]
+                if visual_result and visual_result.get("visual_verdict") == "needs_revision":
+                    brief["visual_review_issues"] = visual_result.get("issues") or []
+                environment_feedback = json.dumps(brief, ensure_ascii=False, indent=2)
+                used_bullets = playbook_utils.extract_playbook_bullets(
+                    playbook_text, parsed.get("bullet_ids") or []
+                )
+                reflection_text, bullet_tags, reflect_call = reflector.reflect(
+                    question=question,
+                    reasoning_trace=response,
+                    predicted_answer=program,
+                    ground_truth=None,
+                    environment_feedback=environment_feedback,
+                    bullets_used=used_bullets,
+                    use_ground_truth=False,
+                    use_json_mode=False,
+                    call_id=f"{run_id}_reflect_a{attempt}",
+                    log_dir=str(llm_dir),
+                )
+                add_usage(reflect_call)
+                if bullet_tags:
+                    playbook_text = playbook_utils.update_bullet_counts(playbook_text, bullet_tags)
+
+                report("curating", f"{prefix}Curator 正在整理 Playbook（去噪 / 精简 / 去重 / 晋升）…")
+                stats = _playbook_stats(playbook_text)
+                new_playbook, _next_id, operations, cur_call = curator.curate(
+                    current_playbook=playbook_text,
+                    recent_reflection=reflection_text,
+                    question_context=context,
+                    current_step=attempt,
+                    total_samples=max_attempts,
+                    token_budget=DEFAULT_TOKEN_BUDGET,
+                    playbook_stats=stats,
+                    use_ground_truth=False,
+                    use_json_mode=False,
+                    call_id=f"{run_id}_curate_a{attempt}",
+                    log_dir=str(llm_dir),
+                    next_global_id=_next_global_id(playbook_text),
+                )
+                add_usage(cur_call)
+                playbook_text = new_playbook
+                write_playbook(paths, playbook_text)
+                for op in operations:
+                    item = {
+                        "attempt": attempt,
+                        "id": op.get("id"),
+                        "type": op.get("type"),
+                        "section": op.get("section"),
+                        "content": str(op.get("content") or "")[:400],
+                    }
+                    operations_all.append(item)
+
+        if needs_repair:
+            reflection_for_gen = _build_repair_feedback(
+                program=program,
+                status=status_attempt,
+                execution=execution,
+                is_correct=is_correct,
+                spatial_audit=spatial_audit,
+                visual_result=visual_result,
+                reflection_text=reflection_text,
+            )
+        else:
+            reflection_for_gen = "(empty)"
 
         attempts_log.append(
             {
                 "attempt": attempt,
                 "status": status_attempt,
                 "failure_type": execution.get("failure_type"),
-                "is_correct": bool(is_correct),
+                "is_correct": bool(is_correct and not needs_repair),
                 "generator_empty": bool(generator_empty),
                 "failed_checks": (execution.get("constraints") or {}).get("failed_checks"),
+                "spatial_audit_issues": [i["code"] for i in spatial_audit.get("major_issues") or []],
+                "visual_verdict": (visual_result or {}).get("visual_verdict"),
+                "skipped_curation_reason": skipped_curation_reason,
+                "preview_available": preview_path is not None,
+                "retrieval_selected": retrieval_info.get("selected_count"),
                 "workdir": str(workdir),
                 "duration_s": round(time.time() - attempt_started, 1),
             }
@@ -511,7 +638,7 @@ def generate_and_adapt(
             "program": program,
             "parsed": parsed,
             "response": response,
-            "is_correct": bool(is_correct),
+            "is_correct": bool(is_correct and not needs_repair),
             "generator_empty": bool(generator_empty),
             "execution": execution,
             "report_obj": report_obj,
@@ -519,12 +646,15 @@ def generate_and_adapt(
             "topology": topology,
             "step_path": step_path,
             "stl_path": stl_path,
+            "preview_path": preview_path,
+            "spatial_audit": spatial_audit,
+            "visual_review": visual_result,
             "workdir": workdir,
         }
 
-        if is_correct:
+        if is_correct and not needs_repair:
             break
-        # failed: the loop continues with reflection_for_gen for the next attempt
+        # failed or needs geometric/visual repair: continue with structured feedback
 
     status = last.get("status", "error")
     execution = last.get("execution") or {}
@@ -533,6 +663,9 @@ def generate_and_adapt(
     workdir = last.get("workdir") or (paths["runs"] / task.task_id)
     step_path = last.get("step_path")
     stl_path = last.get("stl_path")
+    preview_path = last.get("preview_path")
+    spatial_audit = last.get("spatial_audit") or {}
+    visual_result = last.get("visual_review")
     program = last.get("program") or ""
     parsed = last.get("parsed") or {"reasoning": "", "plan": []}
     is_correct = bool(last.get("is_correct"))
@@ -558,6 +691,8 @@ def generate_and_adapt(
             "operations": operations_all,
             "entries_total": entries_total,
             "non_parametric_rate": non_parametric_rate,
+            "rejected_noise": int(quality.get("rejected_noise") or 0),
+            "compacted": int(quality.get("compacted") or 0),
             "reflection": reflection_text[:4000],
         }
     else:
@@ -585,6 +720,10 @@ def generate_and_adapt(
         "stl_url": f"/api/runs/{run_id}/model.stl" if stl_path else None,
         "step_url": f"/api/runs/{run_id}/model.step" if step_path and step_path.exists() else None,
         "code_url": f"/api/runs/{run_id}/program.py",
+        "preview_url": f"/api/runs/{run_id}/preview_views.png" if preview_path else None,
+        "spatial_audit": spatial_audit,
+        "visual_review": visual_result,
+        "playbook_retrieval": last_retrieval,
         "geometry": {
             "is_valid": shape_report.get("is_valid"),
             "is_null": shape_report.get("is_null"),

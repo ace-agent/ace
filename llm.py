@@ -95,6 +95,7 @@ def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_token
             response_time = time.time()
             total_time = response_time - start_time
             response_content = response.choices[0].message.content
+            finish_reason = getattr(response.choices[0], "finish_reason", None)
             
             if response_content is None:
                 raise Exception("API returned None content")
@@ -105,6 +106,8 @@ def timed_llm_call(client, api_provider, model, prompt, role, call_id, max_token
                 "model": model,
                 "prompt": prompt,
                 "response": response_content,
+                "finish_reason": finish_reason,
+                "empty_content": not bool(response_content.strip()),
                 "temperature": temperature,
                 "extra_body": extra_body,
                 "prompt_time": prompt_time - start_time,

@@ -25,6 +25,8 @@ _CAD_CURATOR_COMMON = """You are a senior CAD methodology curator. A reflection 
 - Add ONLY new knowledge that is missing from the current playbook.
 - Do NOT restate the reflection; turn it into a rule someone can act on.
 - Write parameterised rules: no numbers copied from this one task (e.g. write "volume = X*Y*Z and compare with the expected volume", not "the volume is 23640.0"). Generic counts (1..3 features) are acceptable.
+- **Concise atomic format**: Each rule must be **1-3 concise, actionable sentences (<= 320 chars / ~50 words)** in `When <condition>, do <action>; avoid <pitfall>.` form. No essays or long paragraphs.
+- **Hard noise exclusion**: NEVER add rules about `syntax_error`, empty responses (`No final answer found`), sandbox/policy gates, markdown fences, payload truncation, derived-constraint conflicts, or evaluator/harness schema quirks. Add ONLY genuine CAD modelling strategies and CadQuery/OCCT kernel behaviour. If the reflection only covers harness/emission noise, return `"operations": []`.
 - One operation per distinct rule. 1-3 operations is normal; zero is fine.
 - Choose the section that matches the rule's role (see the list below).
 - Provide `meta.applicability` so the rule can be matched to future tasks, and `meta.evidence_refs` copied from the reflection's evidence refs.

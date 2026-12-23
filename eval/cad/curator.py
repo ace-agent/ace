@@ -15,6 +15,7 @@ operations have been applied we
 
 from __future__ import annotations
 
+import json
 import threading
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
@@ -50,6 +51,22 @@ class CadCurator(Curator):
         log_dir: Optional[str] = None,
         next_global_id: int = 1,
     ) -> Tuple[str, int, Any, Dict[str, Any]]:
+        if isinstance(recent_reflection, str) and recent_reflection.strip().startswith("{"):
+            try:
+                ref_obj = json.loads(recent_reflection)
+            except (ValueError, TypeError):
+                ref_obj = None
+            if isinstance(ref_obj, dict) and ref_obj.get("skip_curation") is True:
+                return (
+                    current_playbook,
+                    next_global_id,
+                    [],
+                    {
+                        "skipped": "harness_noise",
+                        "reason": ref_obj.get("skip_curation_reason"),
+                    },
+                )
+
         playbook_after, next_global_id, operations, call_info = super().curate(
             current_playbook=current_playbook,
             recent_reflection=recent_reflection,
@@ -104,6 +121,8 @@ class CadCurator(Curator):
             "retired": _count("retired"),
             "pruned": _count("pruned"),
             "skipped_sections": _count("skipped"),
+            "rejected_noise": _count("rejected_noise"),
+            "compacted": _count("compacted"),
         }
 
     def quality_report(self, playbook_text: str) -> Dict[str, Any]:

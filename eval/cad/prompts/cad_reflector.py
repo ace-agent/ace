@@ -32,6 +32,8 @@ CAD_REFLECTOR_PROMPT = """You are a senior CAD engineer reviewing a modelling at
 5. Every lesson needs `applicability` (operations / geometry / preconditions) and at least one `evidence_ref` from the brief.
 6. If the attempt was correct, still explain which operations were sound; only propose a lesson when it generalises beyond this part.
 7. Tag the playbook bullets the generator used as `helpful`, `harmful` or `neutral`.
+8. **Hard noise exclusion**: NEVER turn `syntax_error`, empty responses (`No final answer found`), sandbox policy rejections, harness/validator artefacts, or derived-constraint conflicts into lessons or `recommended_delta`. If the CAD kernel did not execute, return empty `lessons` and `recommended_delta`.
+9. **Concise atomic format**: Each lesson and `recommended_delta.content` must be **1-3 concise, actionable sentences (<= 320 chars / ~50 words)** in `When <condition>, do <action>; avoid <pitfall>.` form — no multi-paragraph essays or harness schema jargon.
 
 **Task:**
 {}
@@ -98,6 +100,8 @@ CAD_REFLECTOR_PROMPT_NO_GT = """You are a senior CAD engineer reviewing a modell
 5. Every lesson needs `applicability` (operations / geometry / preconditions) and at least one `evidence_ref` from the brief.
 6. If the attempt was correct, explain which operations were sound; only propose a lesson when it generalises.
 7. Tag the playbook bullets the generator used as `helpful`, `harmful` or `neutral`.
+8. **Hard noise exclusion**: NEVER turn `syntax_error`, empty responses (`No final answer found`), sandbox policy rejections, harness/validator artefacts, or derived-constraint conflicts into lessons or `recommended_delta`. If the CAD kernel did not execute, return empty `lessons` and `recommended_delta`.
+9. **Concise atomic format**: Each lesson and `recommended_delta.content` must be **1-3 concise, actionable sentences (<= 320 chars / ~50 words)** in `When <condition>, do <action>; avoid <pitfall>.` form — no multi-paragraph essays or harness schema jargon.
 
 **Task:**
 {}
